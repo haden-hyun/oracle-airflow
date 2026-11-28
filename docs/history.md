@@ -93,3 +93,10 @@
   - 반환 형식이 KOFIA 와 같아 `nav_for_date`·`gap_records` 불변
 - 검증: 2025-11~2026-11 FnGuide 526일 vs DB(KOFIA 적재분) 불일치 0건. 테스트 329 passed
 - 주의: `fundguide.net/robots.txt` 가 `Disallow: /` (11-26 에 크롤러를 지운 이유와 같음). 호출은 펀드 2개 × 하루 1~2회로 최소화
+- 복구 (11-29 01:00~01:30): fill_nav_gaps·check_fund_coverage clear → 11-27 기준가 보충, 수기 4계좌 `account_rebuild_ledger_assets` (11-27)
+  - KIS 4·Upbit 11-27 asset_daily: 시세 `build_plan`·`run_source` 직접 호출(센서 우회, 창 11-27~28, 19종목 실패 0) → `collect_account` 5계좌 재수집
+    (일요일 새벽이라 KIS·Upbit 잔고·현재가 = 금요일 종가 — 정기 DAG 와 같은 코드·값). 검증: 11-27 = 9계좌 36행, 수량 불일치 0, 가격 ppd·기준가 일치 0불일치
+  - 이어서 asset·시세·배당 DAG 실패 run 을 `tasks clear -f` 로 재실행 → 4개 run 모두 success (get_standard_date 는 성공 상태라 지연 skip 에 걸리지 않음)
+  - 11-28 은 11-29 07:00 정기 run 기준일이라 결측 아님 (환율·기준가는 06:55 reference run 이 선행)
+  - `scripts/oneoff/2026-11-29_kis_upbit_asset_daily_fill.sql`: 이어쓰기 SQL 방식 초안 (11-28 보유 대조 가드) — 위 재수집으로 대체돼 적용 안 함
+
