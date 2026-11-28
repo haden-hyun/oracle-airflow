@@ -2,7 +2,6 @@ import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from asset_flow.clients.kofia_client import KofiaClient
 from asset_flow.config.schemas import PRICE_COLUMNS
 from asset_flow.transformers.price_transformer import kst_day_ohlc, to_price_frame
 
@@ -94,17 +93,6 @@ def test_upbit_day_frame():
 
 def test_empty_inputs_keep_columns():
     assert list(to_price_frame("KIS_KR_DAILY", [], "X", "KRW", "2026-10-12").columns) == PRICE_COLUMNS
-
-
-def test_kofia_parses_only_requested_code(monkeypatch):
-    xml = ("<root><message><DISCondFuncListDTO>"
-           "<selectMeta><tmpV1>20261012</tmpV1><tmpV2>1755.96</tmpV2><tmpV12>K55105D43299</tmpV12></selectMeta>"
-           "<selectMeta><tmpV1>20261012</tmpV1><tmpV2>1.00</tmpV2><tmpV12>OTHER</tmpV12></selectMeta>"
-           "</DISCondFuncListDTO></message></root>").encode()
-    monkeypatch.setattr(KofiaClient, "safe_request", lambda self, *a, **k: SimpleNamespace(content=xml))
-    monkeypatch.setattr("asset_flow.clients.kofia_client.time.sleep", lambda s: None)
-    assert KofiaClient().get_fund_nav_history("K55105D43299", "20261001", "20261012") == [
-        {"standard_date": "20261012", "standard_price": "1755.96"}]
 
 
 def test_price_dag_structure():

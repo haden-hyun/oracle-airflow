@@ -2,7 +2,7 @@
 시장 기준 데이터 수집·적재 DAG (매일 06:55 KST) — 환율 · 펀드 기준가 · 주요 지수
 
 - 보유 자산과 무관한 시장 정보를 TaskGroup 3개로 독립 수집 (그룹 사이 의존 없음 — 한 그룹 실패가 다른 그룹을 막지 않음)
-- 공통 선행은 KIS 토큰 대기 하나 (환율·지수만, 펀드는 KOFIA)
+- 공통 선행은 KIS 토큰 대기 하나 (환율·지수만, 펀드는 FnGuide)
 - 늦은 run skip 은 그룹별: 환율·펀드 T-1 은 적용(현재값 API), 지수·펀드 빈 날짜 보충은 미적용(이력 API — 과거를 덮지 않음)
 - 후행: account_ingest_asset_daily (07:00, 환율·기준가 데이터 센서), 시세·배당 DAG
 - 토큰 발급 안 함 (06:50 auth_issue_api_tokens 발급분 사용)
@@ -14,7 +14,7 @@ from airflow.sdk import Param, dag, get_current_context, task, task_group
 
 from alerts import discord_failure_callback, discord_recovery_callback
 from asset_flow.assets import (EXCHANGE_RATE, FUND_PRICE, MARKET_INDEX, MV_COST_BASIS_KRW, MV_POSITION_DAILY,
-                               SOURCE_KIS, SOURCE_KOFIA, TRADING_HOLIDAY, mark)
+                               SOURCE_FNGUIDE, SOURCE_KIS, TRADING_HOLIDAY, mark)
 from asset_flow.runtime import KST, kst_run_end, standard_dates
 
 GROUPS = ["exchange_rate", "fund_price", "market_index"]
@@ -27,7 +27,7 @@ DAG_DOC = """
 | 그룹 | 적재 | 내용 |
 |---|---|---|
 | `exchange_rate` | `market.exchange_rate_daily` | USD·JPY·GBP·EUR 원화 환율 T-1 (달력일, 주말 = 직전 고시). 수동 `start_date` 면 이력 백필(빈 날만) |
-| `fund_price` | `market.fund_price_daily` | 연금저축·IRP·DC 펀드 T-1 기준가 (KOFIA) + 최근 1년 빈 날짜 보충 |
+| `fund_price` | `market.fund_price_daily` | 연금저축·IRP·DC 펀드 T-1 기준가 (FnGuide) + 최근 1년 빈 날짜 보충 |
 | `market_index` | `market.index_daily` | 코스피·코스닥·S&P 500·나스닥 종합 일봉 (거래일만, 최근 5거래일 재수집, 신규면 from_date 부터) |
 
 | Task | 내용 |
@@ -36,8 +36,8 @@ DAG_DOC = """
 | `exchange_rate.get_standard_date` | 기준일 T-1 (늦은 정기 run · 백필 run 이면 skip) |
 | `exchange_rate.fetch/transform/upload_exchange_rates` | KIS 현재값 → 교차 환산 → 기준일 DELETE 후 INSERT |
 | `exchange_rate.backfill_exchange_rates` | `start_date`~`end_date` 이력 → 달력일 이월 → 빈 날만 INSERT (기존 행 불변) |
-| `fund_price.*` | 기준일 · 대상 코드 → KOFIA 수집 → 적재 → 누락 점검 (값 없는 코드 = 실패 알림) |
-| `fund_price.fill_nav_gaps` | 최근 365일 빈 달력일 → KOFIA 이력(주말·휴일 이월) → 빈 날만 INSERT · 보충 있으면 Discord(재계산 구간 안내) (all_done — T-1 실패·늦은 run 에도 실행, 빈 날 없으면 호출 0) |
+| `fund_price.*` | 기준일 · 대상 코드 → FnGuide 수집 → 적재 → 누락 점검 (값 없는 코드 = 실패 알림) |
+| `fund_price.fill_nav_gaps` | 최근 365일 빈 달력일 → FnGuide 이력(주말·휴일 이월) → 빈 날만 INSERT · 보충 있으면 Discord(재계산 구간 안내) (all_done — T-1 실패·늦은 run 에도 실행, 빈 날 없으면 호출 0) |
 | `market_index.plan_index_windows` | 지수별 창 (KR 상한 T-1, US 상한 = 마감된 마지막 미국 날짜) |
 | `market_index.collect_index_prices` | KIS 이력 조회 → 창 끝 거래일 행 검증 (없으면 실패·재시도) |
 | `market_index.upload_index_prices` | PK upsert (값이 바뀐 행만 update_datetime 갱신) |
@@ -75,7 +75,7 @@ def skip_unless_selected(group: str) -> None:
     default_args={"owner": "haejun", "retries": 1, "retry_delay": timedelta(minutes=5),
                   "on_failure_callback": discord_failure_callback},
     on_success_callback=discord_recovery_callback,
-    tags=["market", "exchange-rate", "fund", "index", "KIS", "KOFIA", "daily", "ingestion"],
+    tags=["market", "exchange-rate", "fund", "index", "KIS", "FnGuide", "daily", "ingestion"],
     params={
         "groups": Param(GROUPS, type="array", items={"type": "string", "enum": GROUPS}, minItems=1, uniqueItems=True,
                         description="실행할 그룹 (수동 백필은 하나만 고르기)"),
@@ -237,7 +237,7 @@ def market_ingest_reference_daily():
     @task_group(group_id="fund_price")
     def fund_price() -> None:
         """
-        Purpose: 펀드 기준가 그룹 (KOFIA 단일 소스)
+        Purpose: 펀드 기준가 그룹 (FnGuide 단일 소스)
         Parameter: 없음
         Input: 없음
         Output: 없음
@@ -269,25 +269,25 @@ def market_ingest_reference_daily():
             extra = get_current_context()["params"]["extra_fund_codes"]
             return fund_codes_to_crawl(load_secrets(), load_app_config(), extra)
 
-        @task(task_id="collect_fund_prices", inlets=[SOURCE_KOFIA, TRADING_HOLIDAY])
+        @task(task_id="collect_fund_prices", inlets=[SOURCE_FNGUIDE, TRADING_HOLIDAY])
         def collect_fund_prices(standard_date: str, codes: list[str]) -> dict:
             """
-            Purpose: 기준가 수집 (KOFIA)
+            Purpose: 기준가 수집 (FnGuide)
             Parameter:
                 - standard_date: 기준일
                 - codes: 펀드코드 리스트
-            Input: KOFIA, market.fund_price_daily(이름)·trading_holiday
+            Input: FnGuide, market.fund_price_daily(이름)·trading_holiday
             Output: {"records": fund_price_daily 레코드, "source": {코드: 출처}} — 값 없는 코드는 records 에 없음
             """
             from datetime import date
 
             from asset_flow import db_manager as db
-            from asset_flow.clients.kofia_client import KofiaClient
+            from asset_flow.clients.fnguide_client import FnGuideClient
             from asset_flow.pipeline.fund_nav import LOOKBACK_DAYS, collect_fund_prices as collect
 
             engine, std = db.asset_engine(), date.fromisoformat(standard_date)
             hol = db.get_holiday_sets(engine, (std - timedelta(days=LOOKBACK_DAYS)).isoformat(), standard_date)["KR"]
-            records, source = collect(codes, standard_date, db.get_fund_names(engine, codes), hol, KofiaClient())
+            records, source = collect(codes, standard_date, db.get_fund_names(engine, codes), hol, FnGuideClient())
             print(f"[{standard_date}] 수집 {len(records)}/{len(codes)}: {source}")
             return {"records": records, "source": source}
 
@@ -313,7 +313,7 @@ def market_ingest_reference_daily():
         @task(task_id="check_fund_coverage", retries=0)
         def check_fund_coverage(standard_date: str, codes: list[str]) -> None:
             """
-            Purpose: 기준일 기준가 누락 검사 (KOFIA 값 없음·지연을 상류에서 바로 알림)
+            Purpose: 기준일 기준가 누락 검사 (FnGuide 값 없음·지연을 상류에서 바로 알림)
             Parameter:
                 - standard_date: 기준일
                 - codes: 수집 대상 펀드코드
@@ -324,26 +324,26 @@ def market_ingest_reference_daily():
 
             if missing := db.get_market_data_gaps(db.asset_engine(), standard_date, codes, [])["fund"]:
                 raise RuntimeError(f"[{standard_date}] 기준가 미수집 {len(missing)}개: {missing} — "
-                                   f"KOFIA 공시 확인 후 수동 재실행")
+                                   f"FnGuide 확인 후 수동 재실행")
             print(f"[{standard_date}] 기준가 {len(codes)}개 모두 적재됨")
 
-        @task(task_id="fill_nav_gaps", inlets=[SOURCE_KOFIA, TRADING_HOLIDAY], outlets=[FUND_PRICE],
+        @task(task_id="fill_nav_gaps", inlets=[SOURCE_FNGUIDE, TRADING_HOLIDAY], outlets=[FUND_PRICE],
               trigger_rule="all_done", retries=2)
         def fill_nav_gaps(codes: list[str]) -> dict:
             """
             Purpose: 최근 1년 기준가 빈 날짜 보충 (며칠 실패 후 자동 복구 — 빈 날짜만 INSERT, 기존 행 불변)
             Parameter:
                 - codes: resolve_fund_codes 결과
-            Input: market.fund_price_daily·trading_holiday, KOFIA
+            Input: market.fund_price_daily·trading_holiday, FnGuide
             Output: {"filled": {코드: [날짜]}, "unfilled": {코드: [날짜]}} (+ DB INSERT, 보충 있으면 Discord 1건).
-                    빈 날짜 없으면 KOFIA 호출 없음. 기준일은 get_standard_date 를 거치지 않음 — 늦은 run·T-1 실패에도
-                    동작 (KOFIA 는 이력 API 라 과거를 현재값으로 덮지 않음). KOFIA 조회 실패 코드가 있으면 RuntimeError
+                    빈 날짜 없으면 FnGuide 호출 없음. 기준일은 get_standard_date 를 거치지 않음 — 늦은 run·T-1 실패에도
+                    동작 (FnGuide 는 이력 API 라 과거를 현재값으로 덮지 않음). FnGuide 조회 실패 코드가 있으면 RuntimeError
             """
             from datetime import date
 
             from alerts import make_payload, post_discord
             from asset_flow import db_manager as db
-            from asset_flow.clients.kofia_client import KofiaClient
+            from asset_flow.clients.fnguide_client import FnGuideClient
             from asset_flow.pipeline.fund_nav import (GAP_WINDOW_DAYS, LOOKBACK_DAYS, fetch_all, gap_embed,
                                                       gap_records, missing_dates)
 
@@ -354,15 +354,15 @@ def market_ingest_reference_daily():
             loaded = db.get_fund_price_dates(engine, codes, start.isoformat())
             gaps = {c: g for c in codes if (g := missing_dates(loaded.get(c, set()), start, end))}
             if not gaps:
-                print(f"[{start}~{end}] 빈 날짜 없음 — KOFIA 호출 생략")
+                print(f"[{start}~{end}] 빈 날짜 없음 — FnGuide 호출 생략")
                 mark(FUND_PRICE, data_date=end.isoformat(), rows=0, data_from=start.isoformat(),
                      data_to=end.isoformat())
                 return {"filled": {}, "unfilled": {}}
 
             hol = db.get_holiday_sets(engine, (start - timedelta(days=LOOKBACK_DAYS)).isoformat(),
                                       end.isoformat())["KR"]
-            names, kofia = db.get_fund_names(engine, list(gaps)), KofiaClient()
-            fetched = fetch_all(lambda c: kofia.get_fund_nav_history(
+            names, client = db.get_fund_names(engine, list(gaps)), FnGuideClient()
+            fetched = fetch_all(lambda c: client.get_fund_nav_history(
                 c, (gaps[c][0] - timedelta(days=LOOKBACK_DAYS)).strftime("%Y%m%d"), end.strftime("%Y%m%d")), list(gaps))
             filled, unfilled, errors = {}, {}, {}
             for code, g in gaps.items():
@@ -381,7 +381,7 @@ def market_ingest_reference_daily():
             mark(FUND_PRICE, data_date=end.isoformat(), rows=sum(map(len, filled.values())),
                  data_from=start.isoformat(), data_to=end.isoformat())
             if errors:
-                raise RuntimeError(f"KOFIA 조회 실패 {errors} — 다음 재시도·다음 날 run 이 다시 보충")
+                raise RuntimeError(f"FnGuide 조회 실패 {errors} — 다음 재시도·다음 날 run 이 다시 보충")
             return {"filled": filled, "unfilled": unfilled}
 
         std_date = get_standard_date()

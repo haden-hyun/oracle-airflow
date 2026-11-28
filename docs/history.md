@@ -83,3 +83,13 @@
   - `fund_price_daily` 쓰기는 06:55 `fund_price` 그룹(T-1 + `fill_nav_gaps`)만, 상품 분류값 `price_source='FUND_NAV'` 은 유지
 - 백업 DROP: `market.product_price_daily_upbit_bak_20261125`(808행) · `account.asset_daily_crypto_bak_20261125`(590행) · `account.asset_daily_cma_bak_20261126`(177행)
   - 삭제 전 확인: UPBIT_DAY ppd 818행, CRYPTO asset_daily 600행 가격 불일치 0, CMA 행 0
+
+## 2026-11-28 — KOFIA 접속 차단 → FnGuide JSON API 단일 소스
+
+- 11-28 06:55 run 부터 `dis.kofia.or.kr`·`www.kofia.or.kr`·`fundsupermarket.co.kr` (203.248.174.x 등) 이 이 서버(Oracle Cloud egress IP)에서 TCP 접속 불가 (SYN 단계 timeout, UA 차단(10-17)과 다름). 다른 사이트는 정상
+- 영향: `check_fund_coverage`·`fill_nav_gaps` 실패 → `wait_for_fund_price_daily` 10분 timeout → `account_ingest_asset_daily` → `market_ingest_product_price_daily`·`account_ingest_dividend` 연쇄 실패 (KOFIA 가 이전에도 UA 차단 등 반복 문제)
+- 조치: KOFIA 제거, 소스를 FnGuide `GET /Api/Fund/GetFundRateGrid` (`fund_cd`·`term_gb`·`time_gb=3`·`row_cnt`) 로 교체 — 브라우저 불필요(Chromium 복원 안 함), 한 번에 최대 5년 이력
+  - `clients/fnguide_client.py` (`term_for` 가 조회 시작일을 덮는 최단 기간 선택), `config/fnguide.py`, Asset `source.kofia` → `source.fnguide`
+  - 반환 형식이 KOFIA 와 같아 `nav_for_date`·`gap_records` 불변
+- 검증: 2025-11~2026-11 FnGuide 526일 vs DB(KOFIA 적재분) 불일치 0건. 테스트 329 passed
+- 주의: `fundguide.net/robots.txt` 가 `Disallow: /` (11-26 에 크롤러를 지운 이유와 같음). 호출은 펀드 2개 × 하루 1~2회로 최소화

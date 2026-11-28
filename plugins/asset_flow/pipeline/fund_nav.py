@@ -1,9 +1,9 @@
 """
-펀드 기준가 수집 (market_ingest_reference_daily fund_price 그룹 본체) — KOFIA 단일 소스
+펀드 기준가 수집 (market_ingest_reference_daily fund_price 그룹 본체) — FnGuide(fundguide.net) 단일 소스
 
-- nav_for_date: KOFIA 기준일 이력 → 기준일 값 (T-1 이하 최신 기준가 = 주말·휴일 이월, 지연이면 None)
-- fetch_all: KOFIA 조회 병렬 실행 (응답 지연이 생겨도 펀드 수만큼 늘지 않게)
-- collect_fund_prices: 코드별 KOFIA 조회(병렬) → 기준일 레코드 (값 없는 코드는 빠짐 → check_fund_coverage 알림)
+- nav_for_date: FnGuide 기준일 이력 → 기준일 값 (T-1 이하 최신 기준가 = 주말·휴일 이월, 지연이면 None)
+- fetch_all: 조회 병렬 실행 (응답 지연이 생겨도 펀드 수만큼 늘지 않게)
+- collect_fund_prices: 코드별 FnGuide 조회(병렬) → 기준일 레코드 (값 없는 코드는 빠짐 → check_fund_coverage 알림)
 - missing_dates / gap_records: 최근 1년 빈 날짜 보충 (fill_nav_gaps 본체, 매일 경로와 같은 nav_for_date 규칙)
 - date_runs / gap_embed: 보충 알림 (흩어진 빈 날은 연속 구간별 재계산 안내)
 """
@@ -14,7 +14,7 @@ import datetime as dt
 import logging
 from concurrent.futures import ThreadPoolExecutor
 
-from asset_flow.config.kofia import KOFIA
+from asset_flow.config.fnguide import FNGUIDE
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ def expected_nav_date(standard_date: dt.date, holidays: set[dt.date]) -> dt.date
 
 def nav_for_date(rows: list[dict], standard_date: dt.date, holidays: set[dt.date]) -> tuple[float, dt.date] | None:
     """
-    Purpose: 기준일 값 = 기준일 이하 최신 KOFIA 기준가 (주말·휴일은 직전 기준가 이월)
+    Purpose: 기준일 값 = 기준일 이하 최신 FnGuide 기준가 (주말·휴일은 직전 기준가 이월)
     Parameter:
         - rows: get_fund_nav_history 결과 [{"standard_date": YYYYMMDD, "standard_price": str}]
         - standard_date: 기준일 T-1
@@ -59,9 +59,9 @@ def nav_for_date(rows: list[dict], standard_date: dt.date, holidays: set[dt.date
     return price, nav_date
 
 
-def fetch_all(fetch, keys: list, workers: int = KOFIA.MAX_WORKERS) -> dict:
+def fetch_all(fetch, keys: list, workers: int = FNGUIDE.MAX_WORKERS) -> dict:
     """
-    Purpose: 조회 함수를 키마다 병렬 실행 (KOFIA 동시 요청은 각각 처리됨 — 실측)
+    Purpose: 조회 함수를 키마다 병렬 실행
     Parameter:
         - fetch: key → 결과 함수
         - keys: 조회 키 리스트 (hashable, 중복 없음)
@@ -93,37 +93,37 @@ def fetch_all(fetch, keys: list, workers: int = KOFIA.MAX_WORKERS) -> dict:
 
 
 def collect_fund_prices(codes: list[str], standard_date: str, names: dict[str, str], holidays: set[dt.date],
-                        kofia) -> tuple[list[dict], dict[str, str]]:
+                        client) -> tuple[list[dict], dict[str, str]]:
     """
-    Purpose: 기준일 펀드 기준가 레코드 수집 (KOFIA)
+    Purpose: 기준일 펀드 기준가 레코드 수집 (FnGuide)
     Parameter:
         - codes: 대상 펀드 표준코드
         - standard_date: 기준일 YYYY-MM-DD
         - names: {코드: 펀드명} (DB 기존 이름, 없으면 코드)
         - holidays: KR 평일 휴장일
-        - kofia: get_fund_nav_history 를 가진 클라이언트
-    Input: KOFIA
-    Output: (fund_price_daily 레코드, {코드: 출처 "KOFIA <기준가 날짜>" | "missing: 사유"}) — 값 없는 코드는 레코드에 없음
+        - client: get_fund_nav_history 를 가진 클라이언트
+    Input: FnGuide
+    Output: (fund_price_daily 레코드, {코드: 출처 "FnGuide <기준가 날짜>" | "missing: 사유"}) — 값 없는 코드는 레코드에 없음
     """
     std = dt.date.fromisoformat(standard_date)
     start = (std - dt.timedelta(days=LOOKBACK_DAYS)).strftime("%Y%m%d")
     records, source = [], {}
-    fetched = fetch_all(lambda c: kofia.get_fund_nav_history(c, start, std.strftime("%Y%m%d")), codes)
+    fetched = fetch_all(lambda c: client.get_fund_nav_history(c, start, std.strftime("%Y%m%d")), codes)
     for code in codes:
         try:
             if isinstance(fetched[code], Exception):
                 raise fetched[code]
             hit = nav_for_date(fetched[code], std, holidays)
         except Exception as e:                    # noqa: BLE001 — 코드 단위 격리, 누락은 check_fund_coverage 가 알림
-            log.warning("[KOFIA] %s 조회 실패: %s", code, type(e).__name__)
+            log.warning("[FnGuide] %s 조회 실패: %s", code, type(e).__name__)
             hit = None
         if hit is None:
-            source[code] = "missing: KOFIA 값 없음·지연"
+            source[code] = "missing: FnGuide 값 없음·지연"
             continue
         price, nav_date = hit
         records.append({"standard_date": standard_date, "product_code": code,
                         "product_name": names.get(code) or code, "standard_price": price})
-        source[code] = f"KOFIA {nav_date}"
+        source[code] = f"FnGuide {nav_date}"
     return records, source
 
 
@@ -146,13 +146,13 @@ def gap_records(rows: list[dict], gaps: list[dt.date], code: str, name: str,
     """
     Purpose: 빈 날짜별 기준가 레코드 (매일 경로와 같은 nav_for_date 규칙 — 주말·휴일은 직전 기준가 이월)
     Parameter:
-        - rows: KOFIA 이력 (가장 이른 빈 날짜 - LOOKBACK_DAYS 부터 — 이월할 직전 기준가 포함)
+        - rows: FnGuide 이력 (가장 이른 빈 날짜 - LOOKBACK_DAYS 부터 — 이월할 직전 기준가 포함)
         - gaps: missing_dates 결과
         - code: 펀드 표준코드
         - name: 표시명
         - holidays: KR 평일 휴장일
     Input: 없음
-    Output: (fund_price_daily 레코드, 못 채운 날짜). KOFIA 첫 행(설정일 또는 조회 시작) 이전 날짜는 둘 다에서 제외
+    Output: (fund_price_daily 레코드, 못 채운 날짜). FnGuide 첫 행(설정일 또는 조회 시작) 이전 날짜는 둘 다에서 제외
     """
     dates = [r["standard_date"] for r in rows if r.get("standard_date")]
     if not dates:
@@ -193,7 +193,7 @@ def gap_embed(filled: dict[str, list[str]], unfilled: dict[str, list[str]]) -> d
     Purpose: 빈 날짜 보충 알림 embed (보충이 있을 때만 — 못 채운 날만 있으면 로그만, 매일 같은 경고 반복 방지)
     Parameter:
         - filled: {코드: 보충한 날짜 YYYY-MM-DD 오름차순}
-        - unfilled: {코드: KOFIA 에 값이 없어 못 채운 날짜}
+        - unfilled: {코드: FnGuide 에 값이 없어 못 채운 날짜}
     Input: 없음
     Output: Discord embed 또는 None (보충 0건). 재계산 안내 = 전 코드 보충일의 연속 구간 (최근 MAX_ALERT_RUNS 개 + 외 n구간)
     """
@@ -210,5 +210,5 @@ def gap_embed(filled: dict[str, list[str]], unfilled: dict[str, list[str]]) -> d
     fields.append({"name": "수기 계좌(IRP·DC) 재계산 — account_rebuild_ledger_assets",
                    "value": "\n".join(lines), "inline": False})
     return {"title": "🩹 펀드 기준가 빈 날짜 보충", "color": 0x1E88E5,
-            "description": "market.fund_price_daily — KOFIA 이력으로 빈 날짜만 INSERT (기존 행 불변)",
+            "description": "market.fund_price_daily — FnGuide 이력으로 빈 날짜만 INSERT (기존 행 불변)",
             "fields": fields}

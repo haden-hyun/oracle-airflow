@@ -10,10 +10,10 @@ ROWS = [{"standard_date": d, "standard_price": p} for d, p in
          ("20261006", "2015.0"), ("20261008", "2028.06"), ("20261012", "2030.5"), ("20261013", "2031.0")]]
 
 
-class FakeKofia:
+class FakeClient:
     def __init__(self, rows=None, fail=()):
         """
-        Purpose: KOFIA 클라이언트 대역
+        Purpose: FnGuide 클라이언트 대역
         Parameter:
             - rows: 코드별 응답 {code: [행]}
             - fail: 예외를 낼 코드
@@ -59,20 +59,20 @@ def test_stale_nav_is_missing():
     assert nav_for_date([], D(2026, 10, 13), HOL) is None
 
 
-def test_collect_kofia_first():
-    kofia = FakeKofia({"A": ROWS})
-    recs, src = collect_fund_prices(["A"], "2026-10-11", {"A": "펀드A"}, HOL, kofia)
+def test_collect_from_fnguide():
+    client = FakeClient({"A": ROWS})
+    recs, src = collect_fund_prices(["A"], "2026-10-11", {"A": "펀드A"}, HOL, client)
     assert recs == [{"standard_date": "2026-10-11", "product_code": "A", "product_name": "펀드A",
                      "standard_price": 2028.06}]
-    assert src == {"A": "KOFIA 2026-10-08"} and kofia.calls == [("A", "20260921", "20261011")]
+    assert src == {"A": "FnGuide 2026-10-08"} and client.calls == [("A", "20260921", "20261011")]
 
 
 def test_collect_drops_missing_codes():
     # 지연(B)·조회 실패(C) 코드는 레코드에서 빠짐 → check_fund_coverage 가 실패 알림
-    kofia = FakeKofia({"A": ROWS, "B": ROWS[:-1]}, fail={"C"})
-    recs, src = collect_fund_prices(["A", "B", "C"], "2026-10-13", {}, HOL, kofia)
+    client = FakeClient({"A": ROWS, "B": ROWS[:-1]}, fail={"C"})
+    recs, src = collect_fund_prices(["A", "B", "C"], "2026-10-13", {}, HOL, client)
     assert [r["product_code"] for r in recs] == ["A"] and recs[0]["product_name"] == "A"     # 이름 없으면 코드
-    assert src["A"] == "KOFIA 2026-10-13" and src["B"].startswith("missing") and src["C"].startswith("missing")
+    assert src["A"] == "FnGuide 2026-10-13" and src["B"].startswith("missing") and src["C"].startswith("missing")
 
 
 def test_fund_dag_structure():
@@ -85,16 +85,16 @@ def test_fund_dag_structure():
     assert t[g + "check_fund_coverage"].upstream_task_ids >= {g + "upload_fund_prices"}
 
 
-def test_kofia_client_uses_long_timeout(monkeypatch):
-    # 비브라우저 UA 는 응답 ~105초 지연·Python UA 는 무응답 (2026-10 실측) — 긴 timeout + 브라우저 UA
+def test_fnguide_client_parses_and_filters(monkeypatch):
+    # JSON 그리드 → 기간 안 영업일만, "2026.11.27"·"1,557.50" 정규화, 오름차순
     from types import SimpleNamespace
 
-    from asset_flow.clients.kofia_client import KofiaClient
-    from asset_flow.config.kofia import KOFIA
+    from asset_flow.clients.fnguide_client import FnGuideClient
+    from asset_flow.config.fnguide import FNGUIDE
 
     seen = {}
-    xml = (b"<message><selectMeta><tmpV1>20261016</tmpV1><tmpV2>1692.99</tmpV2>"
-           b"<tmpV12>K55105D43299</tmpV12></selectMeta></message>")
+    data = {"Data": [[{"TRD_DT": "2026.11.27", "STD_PRC": "1,557.50"}, {"TRD_DT": "2026.11.26", "STD_PRC": "1,558.17"},
+                      {"TRD_DT": "2026.11.01", "STD_PRC": "1,600.00"}]]}
 
     def fake(method, url, **kw):
         """
@@ -102,16 +102,27 @@ def test_kofia_client_uses_long_timeout(monkeypatch):
         Parameter:
             - method / url / kw: requests 인자
         Input: 없음
-        Output: 고정 XML 응답
+        Output: 고정 JSON 응답
         """
-        seen.update(kw)
-        return SimpleNamespace(content=xml, raise_for_status=lambda: None)
+        seen.update(kw, method=method, url=url)
+        return SimpleNamespace(json=lambda: data, raise_for_status=lambda: None)
 
     monkeypatch.setattr("asset_flow.clients.base_client.requests.request", fake)
-    rows = KofiaClient().get_fund_nav_history("K55105D43299", "20261012", "20261017", interval=0)
-    assert rows == [{"standard_date": "20261016", "standard_price": "1692.99"}]
-    assert seen["timeout"] == KOFIA.TIMEOUT and KOFIA.TIMEOUT[1] >= 150
-    assert "python" not in seen["headers"]["User-Agent"].lower()            # Python 기본 UA 는 서버가 끊음
+    rows = FnGuideClient().get_fund_nav_history("K55105D43299", "20261120", "20261127", interval=0)
+    assert rows == [{"standard_date": "20261126", "standard_price": "1558.17"},
+                    {"standard_date": "20261127", "standard_price": "1557.50"}]
+    assert seen["method"] == "GET" and seen["params"]["fund_cd"] == "K55105D43299"
+    assert seen["timeout"] == FNGUIDE.TIMEOUT and "python" not in seen["headers"]["User-Agent"].lower()
+
+
+def test_fnguide_term_covers_start():
+    from asset_flow.clients.fnguide_client import term_for
+
+    today = dt.date(2026, 11, 28)
+    assert term_for(today - dt.timedelta(days=20), today) == "01"
+    assert term_for(today - dt.timedelta(days=60), today) == "03"
+    assert term_for(today - dt.timedelta(days=385), today) == "24"       # 1년 보충 창 + LOOKBACK
+    assert term_for(today - dt.timedelta(days=4000), today) == "60"
 
 
 def test_fetch_all_runs_concurrently_and_isolates_errors():
@@ -139,7 +150,7 @@ def test_fetch_all_runs_concurrently_and_isolates_errors():
 
 def _rows(*pairs):
     """
-    Purpose: KOFIA 응답 행 생성
+    Purpose: 이력 응답 행 생성
     Parameter:
         - pairs: (YYYYMMDD, 기준가)
     Input: 없음
@@ -180,7 +191,7 @@ def test_gap_records_skips_before_inception():
     assert gap_records([], [D(2026, 1, 6)], "K5X", "펀드", set()) == ([], [])
 
 
-def test_gap_records_reports_business_day_missing_in_kofia():
+def test_gap_records_reports_business_day_missing_in_fnguide():
     rows = _rows(("20261120", 1600.0), ("20261124", 1620.0))           # 11-23(월) 공시 누락
     recs, miss = gap_records(rows, [D(2026, 11, 22), D(2026, 11, 23)], "K5X", "펀드", set())
     assert [r["standard_date"] for r in recs] == ["2026-11-22"] and miss == [D(2026, 11, 23)]

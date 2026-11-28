@@ -39,7 +39,7 @@ DAG_DOC = """
 
 @dag(
     dag_id="market_ingest_product_price_daily",
-    description="매일 07:10 상품 목록·일별 시세 빈 구간 채우기 (KIS·Upbit·KOFIA)",
+    description="매일 07:10 상품 목록·일별 시세 빈 구간 채우기 (KIS·Upbit)",
     doc_md=DAG_DOC,
     schedule="10 7 * * *",
     start_date=datetime(2024, 1, 1, tzinfo=KST),
@@ -48,7 +48,7 @@ DAG_DOC = """
     default_args={"owner": "haejun", "retries": 1, "retry_delay": timedelta(minutes=5),
                   "on_failure_callback": discord_failure_callback},
     on_success_callback=discord_recovery_callback,
-    tags=["market", "price", "KIS", "Upbit", "KOFIA", "daily", "ingestion"],
+    tags=["market", "price", "KIS", "Upbit", "daily", "ingestion"],
     params={
         "product_codes": Param([], type="array", items={"type": "string"},
                                description="비우면 추적 종목 전부, 지정하면 이 코드만 (매도 종목 백필 가능)"),

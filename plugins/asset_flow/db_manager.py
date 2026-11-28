@@ -265,7 +265,7 @@ def delete_and_insert_account_assets(
 
 def get_fund_names(engine: Engine, codes: list[str]) -> dict[str, str]:
     """
-    Purpose: 펀드 표시명 (fund_price_daily 최신 행의 이름 — KOFIA 응답엔 이름 없음)
+    Purpose: 펀드 표시명 (fund_price_daily 최신 행의 이름 — FnGuide 이력 응답엔 이름 없음)
     Parameter:
         - engine: 업무 DB 엔진
         - codes: 펀드 표준코드
