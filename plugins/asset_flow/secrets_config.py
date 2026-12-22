@@ -85,7 +85,8 @@ Cano = Annotated[str, StringConstraints(pattern=r"^\d{8}$")]
 ProductCode = Annotated[str, StringConstraints(pattern=r"^\d{2}$")]
 ManualAccountNo = Annotated[str, StringConstraints(pattern=r"^\d[\d-]{5,24}\d$")]
 FundCode = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{12}$")]
-Provider = Literal["kis", "upbit", "data_go_kr"]
+Provider = Literal["kis", "upbit", "data_go_kr", "ecos"]
+KEY_ONLY_PROVIDERS = ("data_go_kr", "ecos")     # app_secret 없는 키
 Kind = Literal[
     "kis_stock", "kis_domestic_stock", "kis_pension_fund", "kis_cma_cash", "upbit", "manual_fund", "manual_cash"
 ]
@@ -105,8 +106,8 @@ class _Strict(BaseModel):
 class Credential(_Strict):
     id: Ident                                    # = 토큰 dict 키 (KIS_STOCK 등)
     provider: Provider
-    app_key: KeyStr                              # KIS appkey / Upbit access key / data.go.kr serviceKey
-    app_secret: KeyStr | None = None             # data_go_kr 만 생략 가능
+    app_key: KeyStr                              # KIS appkey / Upbit access key / data.go.kr serviceKey / ECOS 인증키
+    app_secret: KeyStr | None = None             # data_go_kr·ecos 만 생략 가능
     expires_on: ISODate | None                   # 키 생략 불가. null = 만료 없음 확인 → 알림 제외
     issued_on: ISODate | None = None
     note: str | None = None
@@ -114,12 +115,12 @@ class Credential(_Strict):
     @model_validator(mode="after")
     def _secret_required(self) -> Credential:
         """
-        Purpose: data_go_kr 외 provider 는 app_secret 필수
+        Purpose: data_go_kr·ecos 외 provider 는 app_secret 필수
         Parameter: 없음
         Input: 없음
         Output: self (누락 시 ValueError)
         """
-        if self.app_secret is None and self.provider != "data_go_kr":
+        if self.app_secret is None and self.provider not in KEY_ONLY_PROVIDERS:
             raise ValueError(f"provider={self.provider}: app_secret 필수")
         return self
 
@@ -175,6 +176,7 @@ class Account(_Strict):
 class Services(_Strict):
     exchange_rate_credential: Ident              # 환율 조회용 KIS 키
     holiday_api_credential: Ident | None = None  # 휴장일 KASI API 키 (data_go_kr, 선택)
+    cpi_credential: Ident | None = None          # 소비자물가지수 ECOS 인증키 (ecos, 선택 — 없으면 CPI DAG 만 실패)
 
 
 class SecretsConfig(_Strict):
@@ -214,6 +216,9 @@ class SecretsConfig(_Strict):
         hol = self.services.holiday_api_credential
         if hol is not None and getattr(creds.get(hol), "provider", None) != "data_go_kr":
             raise ValueError("services.holiday_api_credential: data_go_kr credential id여야 함")
+        cpi = self.services.cpi_credential
+        if cpi is not None and getattr(creds.get(cpi), "provider", None) != "ecos":
+            raise ValueError("services.cpi_credential: ecos credential id여야 함")
         return self
 
     def credential(self, cred_id: str) -> Credential:
@@ -258,13 +263,15 @@ class SecretsConfig(_Strict):
         Parameter:
             - cred_id: credential id
         Input: 없음
-        Output: 계좌 id 들 + 서비스 이름("exchange_rate", "holiday_api") 튜플
+        Output: 계좌 id 들 + 서비스 이름("exchange_rate", "holiday_api", "cpi") 튜플
         """
         users = [a.id for a in self.active_accounts() if a.credential == cred_id]
         if self.services.exchange_rate_credential == cred_id:
             users.append("exchange_rate")
         if self.services.holiday_api_credential == cred_id:
             users.append("holiday_api")
+        if self.services.cpi_credential == cred_id:
+            users.append("cpi")
         return tuple(users)
 
     def credentials_in_use(self) -> list[Credential]:

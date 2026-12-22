@@ -4,7 +4,7 @@
 
 | 파일 | git | 내용 |
 |---|---|---|
-| `asset_flow.secrets.yaml` | ❌ | KIS/Upbit/공공데이터 키·만료일, 계좌번호, 계좌→키 참조 (**단일 진실 공급원**) |
+| `asset_flow.secrets.yaml` | ❌ | KIS/Upbit/공공데이터/ECOS 키·만료일, 계좌번호, 계좌→키 참조 (**단일 진실 공급원**) |
 | `asset_flow.secrets.example.yaml` | ✅ | 형식 템플릿 (더미 값으로 검증 통과) |
 
 - 로더: `plugins/asset_flow/secrets_config.py` — 태스크 실행마다 다시 읽음 → 수정 즉시 반영, 재시작 불필요
@@ -27,6 +27,7 @@
 |---|---|---|
 | `exchange_rate_credential` (필수, KIS) | 환율 06:55 · **시세 07:10 · 배당 일정 07:20** | 이 키 토큰이 없으면 세 DAG 모두 센서 대기 → 실패 |
 | `holiday_api_credential` (선택, `data_go_kr`) | 휴장일 06:00 | |
+| `cpi_credential` (선택, `ecos`) | CPI 10:00 `market_ingest_cpi_monthly` | 없으면 그 DAG 만 '키 미설정'으로 실패 (재시도 없음) |
 
 - 배당 원장(CTRGA011R)은 계좌별 자기 `credential` 토큰 사용
 - 토큰 발급 대상 = 활성 계좌·`services` 가 참조하는 credential 만 (`auth_issue_api_tokens`, `TOKEN_ISSUE_ENABLED=true` 일 때)

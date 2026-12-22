@@ -100,3 +100,13 @@
   - 11-28 은 11-29 07:00 정기 run 기준일이라 결측 아님 (환율·기준가는 06:55 reference run 이 선행)
   - `scripts/oneoff/2026-11-29_kis_upbit_asset_daily_fill.sql`: 이어쓰기 SQL 방식 초안 (11-28 보유 대조 가드) — 위 재수집으로 대체돼 적용 안 함
 
+
+## 2026-12-22 — CPI(소비자물가지수) 수집 추가 (미배포)
+
+- airflow-handoff H5: 대시보드 실질 수익률 · 물가선 · CPI 행의 원천
+- DAG `market_ingest_cpi_monthly` 매일 10:00 — ECOS StatisticSearch 901Y009(4.2.1. 소비자물가지수) · 항목 0(총지수) · 주기 M · `2020=100`
+  - 매일 2024-01(config `cpi_ingest.from_month`)부터 전체 재조회 → `market.cpi_monthly` month PK upsert (정정·기준연도 개편 흡수)
+  - `released_date` = 처음 본 KST 날짜(최초 적재·백필 NULL), 10일 지나도 전월 없으면 실패·알림
+  - `refresh_dashboard_views` false — 현 MV(position·cost_basis)는 CPI 를 쓰지 않음
+- 키: secrets `credentials[provider: ecos]` + `services.cpi_credential` (선택 항목 — 없으면 이 DAG 만 실패). ECOS 키는 URL 경로라 로그·예외에서 가림
+- 마이그레이션 `007_market_cpi_monthly` (미적용). 남은 일: 마이그레이션 적용 → 키 입력 → 배포 → 첫 run 확인

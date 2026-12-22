@@ -96,7 +96,7 @@ scripts/deploy.sh --check                     # 반영 없이 검증만 (언제�
 airflow/
 ├── dags/
 │   ├── config/asset_flow.yaml     # 비밀 아닌 설정
-│   └── *.py                       # DAG 9개 (아래 표)
+│   └── *.py                       # DAG 10개 (아래 표)
 ├── plugins/
 │   ├── alerts.py                  # Discord 실패·복구 콜백, redact(키·계좌번호 가림)
 │   ├── import_error_alert.py      # DAG import 오류 → Discord
@@ -114,7 +114,7 @@ airflow/
 
 - 대상: 해외·국내주식, RP/발행어음, ISA, 연금저축, 암호화폐, IRP, DC, 적금, 주택청약 (CMA 는 입출금 경유 계좌라 제외 — `enabled: false`)
 - 매일 T-1 기준 자산 현황 → `account.asset_daily`, 보유 상품 시세 → `market.product_price_daily`, 배당 → `market.dividend_event`·`account.dividend_receipt`
-- 시장 기준 데이터(보유와 무관): 환율 → `market.exchange_rate_daily`, 펀드 기준가 → `market.fund_price_daily`, 주요 지수 → `market.index_daily`
+- 시장 기준 데이터(보유와 무관): 환율 → `market.exchange_rate_daily`, 펀드 기준가 → `market.fund_price_daily`, 주요 지수 → `market.index_daily`, 소비자물가지수(월) → `market.cpi_monthly`
 
 ## 스케줄 (KST)
 
@@ -129,6 +129,7 @@ airflow/
          │ 센서: T-1 asset_daily (데이터 존재)
 07:10  market_ingest_product_price_daily      (센서: 토큰 · API 수집 계좌 전부의 T-1 asset_daily)
 07:20  account_ingest_dividend                (센서: 토큰 · 미국 추정 단계만 kis_stock 계좌 T-1 asset_daily)
+10:00  market_ingest_cpi_monthly              (독립, ECOS 소비자물가지수 — 공표 다음 run 에 새 달)
 ```
 
 ## DAG
@@ -141,6 +142,7 @@ airflow/
 | `account_ingest_asset_daily` | 07:00 | `account.asset_daily` | 계좌당 1 태스크, 0건이면 DELETE 전 실패(기존분 보존) |
 | `market_ingest_product_price_daily` | 07:10 | `market.product` · `market.product_price_daily` · `market.fund_price_daily`(빈 날짜) | 원주가 1년 유지, 빈 구간 + 최근 5거래일 재수집, 추적 종목 3거래일 지연 시 실패 |
 | `account_ingest_dividend` | 07:20 | `market.dividend_event` · `account.dividend_receipt` | 일정 T−400~+60(국내)/+120(미국)·원장 T−100, UPSERT(DELETE 없음), 미국은 추정 원장(원천징수 15%) |
+| `market_ingest_cpi_monthly` | 10:00 | `market.cpi_monthly` | ECOS 901Y009 총지수(월, 2020=100), 매일 `from_month`(2024-01)부터 전체 재조회 → month PK upsert, `stale_after_day` 10일 지나도 전월 없으면 실패. 키 `services.cpi_credential` (없으면 재시도 없이 실패) |
 | `account_upsert_manual_position_ledger` | 수동 | `account.manual_position_ledger` | 수기 원장 입력 → 해당 계좌 재계산 |
 | `account_rebuild_ledger_assets` | 수동 | `account.asset_daily` | 수기 계좌 기간 재계산 (`end_date` 비우면 최종 계산일) |
 
@@ -234,7 +236,7 @@ airflow/
   - 시세 DAG · 기준 데이터 환율·펀드는 갱신 안 함, 배당 DAG · 지수 그룹은 config 스위치
 - Airflow Asset = 계보·이력 표시 전용 (스케줄 미사용, 대시보드 '데이터 › 흐름' 탭이 REST 로 읽음)
   - `outlets`: 적재 테이블 · `refresh_dashboard_views`(finalize) → MV `dashboard.mv_position_daily`·`mv_cost_basis_krw`
-  - `inlets`: 외부 API·수기 입력 → `source.kis`·`upbit`·`fnguide`·`kasi`·`manual` (이름만), 다른 DAG 가 쓴 테이블을 읽으면 그 테이블 (같은 DAG 가 쓰는 테이블은 제외 — 자기 순환 방지. DAG 사이 고리는 남음: 자산 DAG → `asset_daily` → 시세 DAG → `fund_price_daily` → 자산 DAG)
+  - `inlets`: 외부 API·수기 입력 → `source.kis`·`upbit`·`fnguide`·`kasi`·`ecos`·`manual` (이름만), 다른 DAG 가 쓴 테이블을 읽으면 그 테이블 (같은 DAG 가 쓰는 테이블은 제외 — 자기 순환 방지. DAG 사이 고리는 남음: 자산 DAG → `asset_daily` → 시세 DAG → `fund_price_daily` → 자산 DAG)
   - `group`: `market`·`account`·`dividend`(배당 2개)·`dashboard`·`source`
   - 이벤트 메모 공통 키: `data_date`(YYYY-MM-DD, 구간이면 끝)·`rows`(쓴 행 수, 변경 없음 0 — 휴장일 DAG 는 변경 없어도 `rows=0` 이벤트)·`env`, 구간은 `data_from`·`data_to`, 계좌 단위는 `account_id` (계좌번호 금지). 옛 키(`standard_date`·`base_date`·`end`·`rebuild`·`days`)는 당분간 함께
 - 알림: 태스크 최종 실패 시 Discord, 직전 run 실패였으면 복구 알림
@@ -331,6 +333,7 @@ airflow/
 | `dashboard.refresh_procedure` | MV 갱신 프로시저명 |
 | `manual_ledger` | `change_warn_ratio` 0.50 — 예적금 누계 직접 입력 변동 경고 임계 |
 | `price_ingest` | `lookback_days` 365 · `refetch_trading_days` 5 · `tracked_after_sale_days` 30 · `request_interval_sec` 0.35 |
+| `cpi_ingest` | `from_month` 2024-01-01 · `stale_after_day` 10 · `refresh_dashboard_views` false |
 | `dividend` | 조회 창(`windows`) · `receipt_kinds` · `us_withholding_rate` 0.15 · `extra_kr_codes` · `refresh_dashboard_views` false |
 
 - 계좌 추가·해지(`enabled: false`)·키 교체 = secrets 만 수정
