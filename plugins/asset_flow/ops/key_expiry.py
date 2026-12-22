@@ -22,6 +22,7 @@ RENEW_GUIDE = {
     "kis": "KIS Developers > 신청현황에서 갱신 → app_key/app_secret/expires_on 교체",
     "upbit": "업비트 Open API 관리에서 신규 발급(서버 IP 등록) → app_key/app_secret/expires_on 교체",
     "data_go_kr": "공공데이터포털 활용기간 연장 → expires_on 갱신",
+    "ecos": "ECOS Open API 인증키 재발급 → app_key·expires_on 교체",
 }
 
 
