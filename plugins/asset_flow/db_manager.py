@@ -9,7 +9,7 @@
 - 시세: get_price_targets / get_fund_price_dates (조회), upsert_products / upsert_product_prices /
         insert_missing_fund_prices / set_price_from_date (쓰기)
 - 기준 데이터: get_index_last_dates (조회), upsert_index_prices / insert_missing_exchange_rates (쓰기)
-- 물가: get_cpi_state (조회), upsert_cpi_monthly (쓰기)
+- 월 지수: get_index_monthly_state (조회), upsert_index_monthly (쓰기)
 - 모든 쓰기 함수는 첫 줄에서 ensure_writable() — prod 가 아니면 *_staging DB 에만 쓴다
 """
 
@@ -896,11 +896,12 @@ def insert_missing_exchange_rates(engine: Engine, records: list) -> int:
         return sum(conn.execute(sql, _nan_to_none(r)).rowcount for r in records)
 
 
-# ── 물가 (market_ingest_cpi_monthly) ──
-CPI_UPSERT_SQL = text("""
-    INSERT INTO market.cpi_monthly AS t (month, index_value, unit_name, released_date, source)
-    VALUES (CAST(:month AS date), CAST(:index_value AS numeric), :unit_name, CAST(:released_date AS date), :source)
-    ON CONFLICT (month) DO UPDATE SET
+# ── 월 지수 (market_ingest_cpi_monthly) ──
+INDEX_MONTHLY_UPSERT_SQL = text("""
+    INSERT INTO market.index_monthly AS t (standard_date, index_code, index_value, unit_name, announce_date, source)
+    VALUES (CAST(:standard_date AS date), :index_code, CAST(:index_value AS numeric), :unit_name,
+            CAST(:announce_date AS date), :source)
+    ON CONFLICT (standard_date, index_code) DO UPDATE SET
            index_value = EXCLUDED.index_value, unit_name = EXCLUDED.unit_name, source = EXCLUDED.source,
            update_datetime = now()
      WHERE (t.index_value, t.unit_name, t.source) IS DISTINCT FROM (EXCLUDED.index_value, EXCLUDED.unit_name,
@@ -909,27 +910,29 @@ CPI_UPSERT_SQL = text("""
 """)
 
 
-def get_cpi_state(engine: Engine) -> dict:
+def get_index_monthly_state(engine: Engine, index_code: str) -> dict:
     """
-    Purpose: 적재된 CPI 달·단위 (창 계산·released_date 판정·적재 후 점검)
+    Purpose: 지수 1개의 적재된 달·단위 (창 계산·announce_date 판정·개편 감지·적재 후 점검)
     Parameter:
         - engine: 업무 DB 엔진
-    Input: market.cpi_monthly
+        - index_code: 지수 코드 (예: KR_CPI)
+    Input: market.index_monthly
     Output: {"months": set[date], "units": [unit_name 정렬]} (비어 있으면 빈 set·[])
     """
     with engine.connect() as conn:
-        rows = conn.execute(text("SELECT month, unit_name FROM market.cpi_monthly")).all()
+        rows = conn.execute(text("SELECT standard_date, unit_name FROM market.index_monthly WHERE index_code = :c"),
+                            {"c": index_code}).all()
     return {"months": {r[0] for r in rows}, "units": sorted({r[1] for r in rows})}
 
 
-def upsert_cpi_monthly(engine: Engine, records: list) -> dict:
+def upsert_index_monthly(engine: Engine, records: list) -> dict:
     """
-    Purpose: 월별 CPI upsert — 값·단위·출처가 다를 때만 갱신, released_date 는 첫 INSERT 값 유지 (DELETE 없음)
+    Purpose: 월 지수 upsert — 값·단위·출처가 다를 때만 갱신, announce_date 는 첫 INSERT 값 유지 (DELETE 없음)
     Parameter:
         - engine: 업무 DB 엔진
-        - records: pipeline.cpi.cpi_records 결과 (month = YYYY-MM-01)
+        - records: pipeline.cpi.index_records 결과 (standard_date = YYYY-MM-01)
     Input: 없음
-    Output: {"inserted": n, "updated": n, "unchanged": n} (+ market.cpi_monthly 쓰기, 단일 트랜잭션)
+    Output: {"inserted": n, "updated": n, "unchanged": n} (+ market.index_monthly 쓰기, 단일 트랜잭션)
     """
     if not records:
         return {"inserted": 0, "updated": 0, "unchanged": 0}
@@ -938,8 +941,9 @@ def upsert_cpi_monthly(engine: Engine, records: list) -> dict:
     with engine.begin() as conn:
         # RETURNING 으로 건별 결과 판정 (월 지수라 수십 행) — 변경 없는 행은 WHERE 거짓 → 반환 행 없음
         for r in records:
-            row = conn.execute(CPI_UPSERT_SQL, {k: r.get(k) for k in
-                                                ("month", "index_value", "unit_name", "released_date", "source")}).first()
+            row = conn.execute(INDEX_MONTHLY_UPSERT_SQL, {k: r.get(k) for k in
+                                                          ("standard_date", "index_code", "index_value", "unit_name",
+                                                           "announce_date", "source")}).first()
             counts["unchanged" if row is None else "inserted" if row[0] else "updated"] += 1
     return counts
 

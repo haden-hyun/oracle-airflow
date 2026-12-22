@@ -114,7 +114,7 @@ airflow/
 
 - 대상: 해외·국내주식, RP/발행어음, ISA, 연금저축, 암호화폐, IRP, DC, 적금, 주택청약 (CMA 는 입출금 경유 계좌라 제외 — `enabled: false`)
 - 매일 T-1 기준 자산 현황 → `account.asset_daily`, 보유 상품 시세 → `market.product_price_daily`, 배당 → `market.dividend_event`·`account.dividend_receipt`
-- 시장 기준 데이터(보유와 무관): 환율 → `market.exchange_rate_daily`, 펀드 기준가 → `market.fund_price_daily`, 주요 지수 → `market.index_daily`, 소비자물가지수(월) → `market.cpi_monthly`
+- 시장 기준 데이터(보유와 무관): 환율 → `market.exchange_rate_daily`, 펀드 기준가 → `market.fund_price_daily`, 주요 지수 → `market.index_daily`, 월 지수(소비자물가지수 `KR_CPI`) → `market.index_monthly`
 
 ## 스케줄 (KST)
 
@@ -142,7 +142,7 @@ airflow/
 | `account_ingest_asset_daily` | 07:00 | `account.asset_daily` | 계좌당 1 태스크, 0건이면 DELETE 전 실패(기존분 보존) |
 | `market_ingest_product_price_daily` | 07:10 | `market.product` · `market.product_price_daily` · `market.fund_price_daily`(빈 날짜) | 원주가 1년 유지, 빈 구간 + 최근 5거래일 재수집, 추적 종목 3거래일 지연 시 실패 |
 | `account_ingest_dividend` | 07:20 | `market.dividend_event` · `account.dividend_receipt` | 일정 T−400~+60(국내)/+120(미국)·원장 T−100, UPSERT(DELETE 없음), 미국은 추정 원장(원천징수 15%) |
-| `market_ingest_cpi_monthly` | 10:00 | `market.cpi_monthly` | ECOS 901Y009 총지수(월, 2020=100), 매일 `from_month`(2024-01)부터 전체 재조회 → month PK upsert, `stale_after_day` 10일 지나도 전월 없으면 실패. 키 `services.cpi_credential` (없으면 재시도 없이 실패) |
+| `market_ingest_cpi_monthly` | 10:00 | `market.index_monthly` | 지수 목록 = `config/ecos.py` `ECOS.MONTHLY_INDEXES` (지금 `KR_CPI` = ECOS 901Y009 총지수, 월, 2020=100). 매일 `from_month`(2024-01)부터 지수별 전체 재조회 → `(standard_date, index_code)` upsert, 기준연도 개편(unit_name 변경) = Discord 알림, `stale_after_day` 10일 지나도 전월 없으면 실패. 키 `services.cpi_credential` (없거나 ECOS 인증키 무효 INFO-100 이면 재시도 없이 실패) |
 | `account_upsert_manual_position_ledger` | 수동 | `account.manual_position_ledger` | 수기 원장 입력 → 해당 계좌 재계산 |
 | `account_rebuild_ledger_assets` | 수동 | `account.asset_daily` | 수기 계좌 기간 재계산 (`end_date` 비우면 최종 계산일) |
 

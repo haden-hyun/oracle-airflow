@@ -18,7 +18,7 @@ def test_asset_names_match_config_tables(app):
     assert a.EXCHANGE_RATE.name == f"{t.exchange_rate_daily.db_schema}.{t.exchange_rate_daily.table_name}"
     assert a.FUND_PRICE.name == f"{t.fund_price_daily.db_schema}.{t.fund_price_daily.table_name}"
     for asset, table in [(a.PRODUCT, t.product), (a.PRODUCT_PRICE, t.product_price_daily), (a.MARKET_INDEX, t.index_daily),
-                         (a.CPI_MONTHLY, t.cpi_monthly),
+                         (a.INDEX_MONTHLY, t.index_monthly),
                          (a.DIVIDEND_EVENT, t.dividend_event), (a.DIVIDEND_RECEIPT, t.dividend_receipt)]:
         assert asset.name == f"{table.db_schema}.{table.table_name}"
 
@@ -29,7 +29,7 @@ def test_asset_names_match_config_tables(app):
     ("market_ingest_reference_daily", "FUND_PRICE", "upload_fund_prices"),
     ("market_ingest_reference_daily", "FUND_PRICE", "fill_nav_gaps"),
     ("market_ingest_reference_daily", "MARKET_INDEX", "upload_index_prices"),
-    ("market_ingest_cpi_monthly", "CPI_MONTHLY", "upsert_cpi"),
+    ("market_ingest_cpi_monthly", "INDEX_MONTHLY", "upsert_cpi"),
     ("account_ingest_asset_daily", "ASSET_DAILY", "collect_account"),
     ("account_rebuild_ledger_assets", "ASSET_DAILY", "rebuild_account"),
     ("account_upsert_manual_position_ledger", "MANUAL_LEDGER", "upsert"),

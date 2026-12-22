@@ -39,7 +39,7 @@ class Tables(_Strict):
     dividend_event: Table
     dividend_receipt: Table
     index_daily: Table
-    cpi_monthly: Table
+    index_monthly: Table
 
 
 class Funds(_Strict):

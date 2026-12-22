@@ -49,8 +49,9 @@ docker compose exec -T airflow-scheduler sh -c 'psql "$AIRFLOW_CONN_POSTGRES_ASS
 | `004_market_index_daily` | `market.index_daily` (코스피·코스닥·S&P 500·나스닥 종합 일봉) | `market_ingest_reference_daily` `market_index` (06:55) | 2026-10-17 |
 | `005_exchange_rate_column_names` | 환율 `symbol` → `source_symbol`, `source`·`update_datetime` 추가 / 펀드 PK 이름 `fund_price_daily_pkey` | — (대시보드와 동시 배포) | 2026-10-17 |
 | `006_ppd_upbit_kst_comment` | `market.product_price_daily` 가상자산 컬럼 COMMENT → KST 자정 종가 정의 | — | 2026-11-24 |
-| `007_market_cpi_monthly` | `market.cpi_monthly` (소비자물가지수 총지수, 월) | `market_ingest_cpi_monthly` (10:00) | 미적용 |
+| `007_market_index_monthly` | `market.index_monthly` (월 지수, `KR_CPI` 소비자물가지수 총지수) | `market_ingest_cpi_monthly` (10:00) | 미적용 |
 
+- 007 번호 재사용 근거: 2026-12-22 커밋의 `007_market_cpi_monthly`(market.cpi_monthly 초안)는 운영 `asset`·대시보드 개발 DB 어디에도 적용 전에 `index_monthly` 로 재설계(2026-12-23)돼 같은 번호로 고쳐 씀 — '적용 후 고치지 않음' 규약 위반 아님. 운영에 `market.cpi_monthly` 가 생긴 적 없음
 - 001 이전 테이블(asset_daily·fund_price_daily·exchange_rate_daily 등)은 이 디렉터리에 정의 없음
   - 예: `market.trading_holiday` = 대시보드 저장소 `db/migrations/006` (002 머리 주석)
 - `market.product_price_daily` → `market.product` FK 있음 / `dividend_*` → `market.product` FK 없음 (배당은 product 없이도 동작)
@@ -63,7 +64,7 @@ docker compose exec -T airflow-scheduler sh -c 'psql "$AIRFLOW_CONN_POSTGRES_ASS
 | `market.product` | `product_code` | `price_source` ∈ KIS_KR_DAILY·KIS_US_DAILY·UPBIT_DAY·FUND_NAV·NONE |
 | `market.product_price_daily` | `(product_code, standard_date)` | 원주가, 거래일만, `closing_price > 0`, 펀드 제외 |
 | `market.index_daily` | `(index_code, standard_date)` | 현지 거래일만(이월 없음), `market` ∈ KR·US, `closing_price > 0` |
-| `market.cpi_monthly` | `month` | 그 달 1일, `index_value > 0`, `source` = ECOS_CPI, `released_date` 처음 본 날(백필 NULL) |
+| `market.index_monthly` | `(standard_date, index_code)` | `standard_date` 그 달 1일(이월 없음), `index_value > 0`, `source` = ECOS_STAT, `announce_date` 처음 본 날(백필 NULL) |
 | `market.exchange_rate_daily` | `(standard_date, source_symbol, currency_code)` | 달력일 전부(주말 = 직전 고시), `source` = KIS_FX_DAILY (005) |
 | `market.dividend_event` | `(product_code, record_date, dividend_type)` | `dividend_type` ∈ CASH·SPECIAL, `last_seen_date` |
 | `account.dividend_receipt` | `(account_code, product_code, record_date, right_type_code)` | `right_type_code` ∈ 32·03·EST03·EST75, `EST*` ⇔ `is_estimated` |
