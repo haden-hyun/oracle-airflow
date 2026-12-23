@@ -18,6 +18,7 @@ def test_asset_names_match_config_tables(app):
     assert a.EXCHANGE_RATE.name == f"{t.exchange_rate_daily.db_schema}.{t.exchange_rate_daily.table_name}"
     assert a.FUND_PRICE.name == f"{t.fund_price_daily.db_schema}.{t.fund_price_daily.table_name}"
     for asset, table in [(a.PRODUCT, t.product), (a.PRODUCT_PRICE, t.product_price_daily), (a.MARKET_INDEX, t.index_daily),
+                         (a.INDEX_MONTHLY, t.index_monthly),
                          (a.DIVIDEND_EVENT, t.dividend_event), (a.DIVIDEND_RECEIPT, t.dividend_receipt)]:
         assert asset.name == f"{table.db_schema}.{table.table_name}"
 
@@ -28,6 +29,7 @@ def test_asset_names_match_config_tables(app):
     ("market_ingest_reference_daily", "FUND_PRICE", "upload_fund_prices"),
     ("market_ingest_reference_daily", "FUND_PRICE", "fill_nav_gaps"),
     ("market_ingest_reference_daily", "MARKET_INDEX", "upload_index_prices"),
+    ("market_ingest_cpi_monthly", "INDEX_MONTHLY", "upsert_cpi"),
     ("account_ingest_asset_daily", "ASSET_DAILY", "collect_account"),
     ("account_rebuild_ledger_assets", "ASSET_DAILY", "rebuild_account"),
     ("account_upsert_manual_position_ledger", "MANUAL_LEDGER", "upsert"),
@@ -76,7 +78,7 @@ def test_groups_sources_and_mvs():
     assert a.DIVIDEND_EVENT.group == a.DIVIDEND_RECEIPT.group == "dividend"
     assert (a.DIVIDEND_EVENT.name, a.DIVIDEND_RECEIPT.name) == ("market.dividend_event", "account.dividend_receipt")
     sources = {v.name: v for v in vars(a).values() if isinstance(v, Asset) and v.group == "source"}
-    assert set(sources) == {f"source.{s}" for s in ("kis", "upbit", "fnguide", "kasi", "manual")}
+    assert set(sources) == {f"source.{s}" for s in ("kis", "upbit", "fnguide", "kasi", "ecos", "manual")}
     for name, s in sources.items():                     # 이름만 — URL·키·계좌 정보 금지
         assert s.uri == f"asset://source/{name.split('.')[1]}"
     assert {a.MV_POSITION_DAILY.name, a.MV_COST_BASIS_KRW.name} == {"dashboard.mv_position_daily",
@@ -93,6 +95,7 @@ def test_groups_sources_and_mvs():
      {"source.fnguide", "market.trading_holiday"}),
     ("market_ingest_reference_daily", "fund_price.fill_nav_gaps", {"source.fnguide", "market.trading_holiday"}),
     ("market_ingest_reference_daily", "market_index.collect_index_prices", {"source.kis", "market.trading_holiday"}),
+    ("market_ingest_cpi_monthly", "fetch_cpi", {"source.ecos"}),
     ("account_ingest_asset_daily", "wait_for_exchange_rate", {"market.exchange_rate_daily"}),
     ("account_ingest_asset_daily", "wait_for_fund_price_daily", {"market.fund_price_daily"}),
     ("account_ingest_asset_daily", "collect_account", {"source.kis", "source.upbit", "market.exchange_rate_daily",
@@ -132,7 +135,8 @@ def test_refresh_dashboard_views_declares_mv_outlets():
                             ("account_rebuild_ledger_assets", "refresh_dashboard_views"),
                             ("account_upsert_manual_position_ledger", "refresh_dashboard_views"),
                             ("account_ingest_dividend", "refresh_dashboard_views"),
-                            ("market_ingest_reference_daily", "market_index.refresh_dashboard_views")]:
+                            ("market_ingest_reference_daily", "market_index.refresh_dashboard_views"),
+                            ("market_ingest_cpi_monthly", "refresh_dashboard_views")]:
         task = _load_dag(dag_id).get_task(task_id)
         assert {o.name for o in task.outlets} == {"dashboard.mv_position_daily", "dashboard.mv_cost_basis_krw"}
 

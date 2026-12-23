@@ -40,12 +40,13 @@ class BaseApiClient(ABC):
         Output: 헤더 dict
         """
 
-    def safe_request(self, method: str, url: str, **kwargs) -> requests.Response:
+    def safe_request(self, method: str, url: str, log_url: str | None = None, **kwargs) -> requests.Response:
         """
         Purpose: HTTP 요청 실행 + 실패 로깅 (헤더·쿼리스트링은 남기지 않고 본문은 _redact 후 300자)
         Parameter:
             - method: HTTP 메서드
             - url: 요청 URL (쿼리 없이 — 쿼리는 params 로)
+            - log_url: 로그·예외에 남길 URL (경로에 키가 들어가는 API 용, 기본 url)
             - kwargs: requests 인자 (timeout 미지정 시 (5, 30))
         Input: 외부 API
         Output: Response. 실패 시 같은 RequestException 계열을 쿼리스트링(계좌번호) 없는 메시지로 바꿔 재전파
@@ -58,9 +59,10 @@ class BaseApiClient(ABC):
         except requests.exceptions.RequestException as e:
             status = getattr(e.response, "status_code", None)
             body = self._redact(getattr(e.response, "text", "") or "")[:300]
-            log.error("[API CALL FAILED] %s %s status=%s body=%s", method, url, status, body)
+            shown = log_url or url
+            log.error("[API CALL FAILED] %s %s status=%s body=%s", method, shown, status, body)
             # 원 메시지('for url: …?CANO=…')가 traceback·Discord 로 새지 않게 교체 (response 는 보존)
-            raise type(e)(f"{type(e).__name__} status={status} {method} {url}", response=e.response) from None
+            raise type(e)(f"{type(e).__name__} status={status} {method} {shown}", response=e.response) from None
 
     def _redact(self, text: str) -> str:
         """

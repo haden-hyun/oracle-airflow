@@ -21,6 +21,7 @@ PRODUCT_PRICE = Asset("market.product_price_daily", uri="asset://market/product_
 DIVIDEND_EVENT = Asset("market.dividend_event", uri="asset://market/dividend_event", group="dividend")
 DIVIDEND_RECEIPT = Asset("account.dividend_receipt", uri="asset://account/dividend_receipt", group="dividend")
 MARKET_INDEX = Asset("market.index_daily", uri="asset://market/index_daily", group="market")
+INDEX_MONTHLY = Asset("market.index_monthly", uri="asset://market/index_monthly", group="market")
 MANUAL_LEDGER = Asset("account.manual_position_ledger", uri="asset://account/manual_position_ledger", group="account")
 
 MV_POSITION_DAILY = Asset("dashboard.mv_position_daily", uri="asset://dashboard/mv_position_daily", group="dashboard")
@@ -30,6 +31,7 @@ SOURCE_KIS = Asset("source.kis", uri="asset://source/kis", group="source")
 SOURCE_UPBIT = Asset("source.upbit", uri="asset://source/upbit", group="source")
 SOURCE_FNGUIDE = Asset("source.fnguide", uri="asset://source/fnguide", group="source")
 SOURCE_KASI = Asset("source.kasi", uri="asset://source/kasi", group="source")
+SOURCE_ECOS = Asset("source.ecos", uri="asset://source/ecos", group="source")
 SOURCE_MANUAL = Asset("source.manual", uri="asset://source/manual", group="source")
 
 

@@ -5,7 +5,7 @@
 - 경로: env ASSET_FLOW_CONFIG (기본 /opt/airflow/dags/config/asset_flow.yaml)
 - 내용: 적재 테이블, 펀드코드, 수기 계좌 유형별 product_code·multiplier, 만료 알림 규칙, 대시보드 갱신 프로시저,
         시세 수집(price_ingest), 배당 수집(dividend), 기준 데이터 수집(reference_ingest),
-        수기 원장 입력 검증(manual_ledger)
+        물가 수집(cpi_ingest), 수기 원장 입력 검증(manual_ledger)
 - yaml 과 이 모델은 같은 커밋으로 배포 (extra=forbid — 한쪽만 바뀌면 모든 DAG 의 설정 로드 실패)
 """
 
@@ -16,7 +16,7 @@ from datetime import date
 from pathlib import Path
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 DEFAULT_PATH = "/opt/airflow/dags/config/asset_flow.yaml"
 
@@ -39,6 +39,7 @@ class Tables(_Strict):
     dividend_event: Table
     dividend_receipt: Table
     index_daily: Table
+    index_monthly: Table
 
 
 class Funds(_Strict):
@@ -98,6 +99,26 @@ class ReferenceIngest(_Strict):
     market_index: MarketIndexIngest
 
 
+class CpiIngest(_Strict):
+    from_month: date                                    # 첫 적재 시작 달 (1일) — 매일 이 달부터 표 전체 재조회
+    stale_after_day: int = Field(ge=1, le=28)           # 이 날(일)이 지나도 전월 지수가 없으면 실패·알림
+    refresh_dashboard_views: bool = False               # true 면 값이 바뀐 날 대시보드 MV 갱신 (MV 가 CPI 를 쓰게 되면)
+
+    @field_validator("from_month")
+    @classmethod
+    def _first_day(cls, v: date) -> date:
+        """
+        Purpose: from_month 는 그 달 1일만 허용
+        Parameter:
+            - v: 설정 값
+        Input: 없음
+        Output: v (1일이 아니면 ValueError)
+        """
+        if v.day != 1:
+            raise ValueError("from_month 는 YYYY-MM-01")
+        return v
+
+
 class ManualLedger(_Strict):
     change_warn_ratio: float = Field(gt=0)      # 예적금 누계 직접 입력이 직전 대비 ±이 비율 넘게 변하면 경고
 
@@ -111,6 +132,7 @@ class AppConfig(_Strict):
     price_ingest: PriceIngest
     dividend: Dividend
     reference_ingest: ReferenceIngest
+    cpi_ingest: CpiIngest
     manual_ledger: ManualLedger
 
 

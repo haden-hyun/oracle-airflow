@@ -100,3 +100,25 @@
   - 11-28 은 11-29 07:00 정기 run 기준일이라 결측 아님 (환율·기준가는 06:55 reference run 이 선행)
   - `scripts/oneoff/2026-11-29_kis_upbit_asset_daily_fill.sql`: 이어쓰기 SQL 방식 초안 (11-28 보유 대조 가드) — 위 재수집으로 대체돼 적용 안 함
 
+
+## 2026-12-22 — CPI(소비자물가지수) 수집 추가 (미배포)
+
+- airflow-handoff H5: 대시보드 실질 수익률 · 물가선 · CPI 행의 원천
+- DAG `market_ingest_cpi_monthly` 매일 10:00 — ECOS StatisticSearch 901Y009(4.2.1. 소비자물가지수) · 항목 0(총지수) · 주기 M · `2020=100`
+  - 매일 2024-01(config `cpi_ingest.from_month`)부터 전체 재조회 → `market.cpi_monthly` month PK upsert (정정·기준연도 개편 흡수) — 12-23 `market.index_monthly` 로 재설계 (아래)
+  - `released_date` = 처음 본 KST 날짜(최초 적재·백필 NULL), 10일 지나도 전월 없으면 실패·알림
+  - `refresh_dashboard_views` false — 현 MV(position·cost_basis)는 CPI 를 쓰지 않음
+- 키: secrets `credentials[provider: ecos]` + `services.cpi_credential` (선택 항목 — 없으면 이 DAG 만 실패). ECOS 키는 URL 경로라 로그·예외에서 가림
+- 마이그레이션 `007_market_cpi_monthly` (미적용). 남은 일: 마이그레이션 적용 → 키 입력 → 배포 → 첫 run 확인
+
+## 2026-12-23 — CPI 테이블 재설계: `market.cpi_monthly` → `market.index_monthly` (미배포)
+
+- 사용자 결정: `index_daily` 와 짝인 월 지수 테이블 하나로 — 지수가 늘어도 테이블은 그대로
+  - 열: `standard_date`(그 달 1일, CHECK) · `index_code`(`KR_CPI`) · `index_value numeric(20,6)` · `unit_name` · `announce_date` · `source`(`ECOS_STAT`, CHECK) · `insert_datetime` · `update_datetime`, PK `(standard_date, index_code)`
+  - 값 열 `index_value`: index_daily `closing_price` 와 같은 타입, 이름은 OHLC 종가가 아닌 월 대표값이라 `closing_*` 대신 `index_value`
+  - `announce_date` = 처음 본 KST 날짜 (`dividend_event.announce_date` 와 같은 이름, 최초 적재·백필 NULL)
+- 지수 목록 = `plugins/asset_flow/config/ecos.py` `ECOS.MONTHLY_INDEXES` (index_code → ECOS 통계표·항목, `KIS.MARKET_INDEXES` 와 같은 방식) — DAG 는 목록 전체를 지수별로 처리
+- VA 권고: ECOS 인증키 무효(`INFO-100`) = 재시도 없이 즉시 실패 / 기준연도 개편(적재된 단위와 다른 `unit_name`) = 로그·Discord 알림(실패 아님)
+- Asset `market.cpi_monthly` → `market.index_monthly` (대시보드 '데이터 › 흐름' 노드 이름)
+- 마이그레이션 007 을 `007_market_index_monthly` 로 고쳐 씀 (어디에도 미적용이라 번호 유지, db/migrations/README). 일회용 postgres:16 에 적용·재적용 + 실제 upsert 경로(멱등·announce_date 보존·개편 갱신) 확인
+- 남은 일: 마이그레이션 적용 → 키 입력 → 배포 → 첫 run 확인 (대시보드 B7 은 `market.index_monthly` `index_code='KR_CPI'` 로 읽기)
