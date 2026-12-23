@@ -32,6 +32,7 @@ SOURCE_UPBIT = Asset("source.upbit", uri="asset://source/upbit", group="source")
 SOURCE_FNGUIDE = Asset("source.fnguide", uri="asset://source/fnguide", group="source")
 SOURCE_KASI = Asset("source.kasi", uri="asset://source/kasi", group="source")
 SOURCE_ECOS = Asset("source.ecos", uri="asset://source/ecos", group="source")
+SOURCE_DATA_GO_KR = Asset("source.data_go_kr", uri="asset://source/data_go_kr", group="source")
 SOURCE_MANUAL = Asset("source.manual", uri="asset://source/manual", group="source")
 
 

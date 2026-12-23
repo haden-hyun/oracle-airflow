@@ -122,3 +122,13 @@
 - Asset `market.cpi_monthly` → `market.index_monthly` (대시보드 '데이터 › 흐름' 노드 이름)
 - 마이그레이션 007 을 `007_market_index_monthly` 로 고쳐 씀 (어디에도 미적용이라 번호 유지, db/migrations/README). 일회용 postgres:16 에 적용·재적용 + 실제 upsert 경로(멱등·announce_date 보존·개편 갱신) 확인
 - 남은 일: 마이그레이션 적용 → 키 입력 → 배포 → 첫 run 확인 (대시보드 B7 은 `market.index_monthly` `index_code='KR_CPI'` 로 읽기)
+
+## 2026-12-23 — KRX 금시세 수집 추가 (미배포)
+
+- 사용자 결정: 대시보드 홈 '시장' 카드에서 원/100엔 대신 **금(KRX, 원/g)**. 새 테이블 없이 `market.index_daily` 에 `index_code=KRX_GOLD`
+- 원천: data.go.kr '금융위원회_일반상품시세정보'(15094805) `GetGeneralProductInfoService_V3/getGoldPriceInfo_V3` — 공식 Swagger 로 경로·파라미터·필드 확인. 공표 = 기준일 다음 영업일 13:00 이후
+- 대표 종목 금 99.99_1Kg (KRX 금시장 주력·기준 시세, 원/g) — 종목명 정규식으로 고르고 하루 0·2건이면 실패 (종목명 바뀜 감지)
+- `market=KR`(휴장 판정 단위 — CHECK 그대로), `source=FSC_KRX_GOLD` → 마이그레이션 `008_index_daily_krx_gold`(source CHECK 확장·COMMENT, 미적용)
+- 별도 DAG `market_ingest_krx_gold_daily` 14:30 — 06:55 기준 데이터 DAG 에 넣으면 T-1 이 아직 공개 전이라 늘 하루 늦음. 토큰·센서 없음, 하류 없음
+- 키: secrets `services.krx_gold_credential` (data_go_kr, 선택). 운영 secrets 에 data_go_kr 키가 아직 없음 → 사용자 활용신청·키 입력 필요. 키 없음·게이트웨이 키 오류(401/403, 사유 20·30 등) = 재시도 없이 실패
+- 남은 일: 활용신청·키 입력 → 키로 1회 호출해 실제 응답 형식(종목명·숫자 형식) 확인 → 008 적용 → 배포 → 첫 run(2025-10-01 백필) 확인
