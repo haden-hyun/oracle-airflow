@@ -173,14 +173,14 @@ def test_plan_window_empty_when_start_after_end():
 
 # ── 공표 규칙 (기준일 다음 영업일 publish_hour 이후) ──
 @pytest.mark.parametrize("now,expected", [
-    (datetime(2026, 12, 23, 14, 30), date(2026, 12, 22)),    # 수 14:30 → 화
+    (datetime(2026, 12, 23, 13, 30), date(2026, 12, 22)),    # 수 13:30 → 화
     (datetime(2026, 12, 23, 10, 0), date(2026, 12, 21)),     # 수 10:00 → 월 (화요일분 아직)
-    (datetime(2026, 12, 21, 14, 30), date(2026, 12, 18)),    # 월 14:30 → 금
-    (datetime(2026, 12, 19, 14, 30), date(2026, 12, 17)),    # 토 → 목 (금요일분은 월 공개)
-    (datetime(2025, 10, 10, 14, 30), date(2025, 10, 2)),     # 추석 연휴 뒤 금 → 연휴 앞 목
+    (datetime(2026, 12, 21, 13, 30), date(2026, 12, 18)),    # 월 13:30 → 금
+    (datetime(2026, 12, 19, 13, 30), date(2026, 12, 17)),    # 토 → 목 (금요일분은 월 공개)
+    (datetime(2025, 10, 10, 13, 30), date(2025, 10, 2)),     # 추석 연휴 뒤 금 → 연휴 앞 목
 ])
 def test_published_until(now, expected):
-    assert krx_gold.published_until(now, HOL, 14) == expected
+    assert krx_gold.published_until(now, HOL, 13) == expected
 
 
 def test_lag_trading_days():
@@ -305,7 +305,7 @@ def test_client_requires_key():
 def test_app_config_krx_gold(app):
     g = app.krx_gold_ingest
     assert g.from_date == date(2025, 10, 1) and g.from_date < date(2025, 10, 13)   # 대시보드 데이터 시작 이전
-    assert (g.refetch_trading_days, g.publish_hour, g.max_lag_trading_days) == (5, 14, 1)
+    assert (g.refetch_trading_days, g.publish_hour, g.max_lag_trading_days) == (5, 13, 1)
     assert g.refresh_dashboard_views is False
 
 
@@ -437,7 +437,7 @@ def test_freshness(monkeypatch, latest, ok):
 
     mod = _dag_module()
     monkeypatch.setenv("ASSET_FLOW_CONFIG", str(APP_CONFIG))
-    monkeypatch.setattr(mod, "kst_run_end", lambda ctx: pendulum.datetime(2026, 12, 23, 14, 30, tz="Asia/Seoul"))
+    monkeypatch.setattr(mod, "kst_run_end", lambda ctx: pendulum.datetime(2026, 12, 23, 13, 30, tz="Asia/Seoul"))
     monkeypatch.setattr(mod, "get_current_context", lambda: {})
     monkeypatch.setattr(db, "asset_engine", lambda: None)
     monkeypatch.setattr(db, "get_holiday_sets", lambda e, s, t: {"KR": HOL, "US": set()})

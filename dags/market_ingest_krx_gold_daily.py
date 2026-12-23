@@ -1,8 +1,8 @@
 """
-KRX 금시장 일별 시세 수집·적재 DAG (매일 14:30 KST) → market.index_daily (index_code = KRX_GOLD, 원/g)
+KRX 금시장 일별 시세 수집·적재 DAG (매일 13:30 KST) → market.index_daily (index_code = KRX_GOLD, 원/g)
 
 - 원천: 공공데이터포털 '금융위원회_일반상품시세정보' 금시세(getGoldPriceInfo_V3), 대표 종목 금 99.99_1Kg
-- 공표: 기준일 다음 영업일 13:00 이후 (금요일분 = 월요일) → 06:55 기준 데이터 DAG 에 두면 늘 하루 더 늦어 별도 DAG, 14:30
+- 공표: 기준일 다음 영업일 13:00 이후 (금요일분 = 월요일) → 06:55 기준 데이터 DAG 에 두면 늘 하루 더 늦어 별도 DAG, 13:30
 - 창: 신규 = config krx_gold_ingest.from_date(2025-10-01), 이후 = 마지막+1 과 최근 n 거래일 중 이른 날 ~ T-1 → PK upsert (멱등)
 - 키: secrets services.krx_gold_credential (data_go_kr). 없거나 게이트웨이 키 오류(활용신청 안 됨 등)면 재시도 없이 실패
 - 독립 DAG (아침 06:00~07:50 체인과 무관, 토큰·센서 없음, 하류 센서 없음)
@@ -36,9 +36,9 @@ DAG_DOC = """
 
 @dag(
     dag_id="market_ingest_krx_gold_daily",
-    description="매일 14:30 KRX 금시장 금 99.99_1Kg 일봉(원/g) 수집·적재 → market.index_daily KRX_GOLD",
+    description="매일 13:30 KRX 금시장 금 99.99_1Kg 일봉(원/g) 수집·적재 → market.index_daily KRX_GOLD",
     doc_md=DAG_DOC,
-    schedule="30 14 * * *",
+    schedule="30 13 * * *",
     start_date=datetime(2024, 1, 1, tzinfo=KST),
     catchup=False,
     max_active_runs=1,

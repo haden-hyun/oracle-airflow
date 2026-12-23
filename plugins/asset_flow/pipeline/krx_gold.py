@@ -195,7 +195,7 @@ def published_until(now: dt.datetime, holidays: set[date], publish_hour: int) ->
         - holidays: KR 평일 휴장일
         - publish_hour: 공개로 볼 시각 (config, 공식 13시 + 여유)
     Input: 없음
-    Output: date — 예: 화 14:30 → 월, 월 10:00 → 목, 토 → 금 (금요일분은 월 공개라 토요일엔 목)
+    Output: date — 예: 화 13:30 → 월, 월 10:00 → 목, 토 → 금 (금요일분은 월 공개라 토요일엔 목)
     """
     today = now.date()
     d = today - timedelta(days=1)

@@ -130,7 +130,7 @@ airflow/
 07:10  market_ingest_product_price_daily      (센서: 토큰 · API 수집 계좌 전부의 T-1 asset_daily)
 07:20  account_ingest_dividend                (센서: 토큰 · 미국 추정 단계만 kis_stock 계좌 T-1 asset_daily)
 10:00  market_ingest_cpi_monthly              (독립, ECOS 소비자물가지수 — 공표 다음 run 에 새 달)
-14:30  market_ingest_krx_gold_daily           (독립, KRX 금시세 — data.go.kr 가 기준일 다음 영업일 13:00 이후 공개)
+13:30  market_ingest_krx_gold_daily           (독립, KRX 금시세 — data.go.kr 가 기준일 다음 영업일 13:00 이후 공개)
 ```
 
 ## DAG
@@ -144,7 +144,7 @@ airflow/
 | `market_ingest_product_price_daily` | 07:10 | `market.product` · `market.product_price_daily` · `market.fund_price_daily`(빈 날짜) | 원주가 1년 유지, 빈 구간 + 최근 5거래일 재수집, 추적 종목 3거래일 지연 시 실패 |
 | `account_ingest_dividend` | 07:20 | `market.dividend_event` · `account.dividend_receipt` | 일정 T−400~+60(국내)/+120(미국)·원장 T−100, UPSERT(DELETE 없음), 미국은 추정 원장(원천징수 15%) |
 | `market_ingest_cpi_monthly` | 10:00 | `market.index_monthly` | 지수 목록 = `config/ecos.py` `ECOS.MONTHLY_INDEXES` (지금 `KR_CPI` = ECOS 901Y009 총지수, 월, 2020=100). 매일 `from_month`(2024-01)부터 지수별 전체 재조회 → `(standard_date, index_code)` upsert, 기준연도 개편(unit_name 변경) = Discord 알림, `stale_after_day` 10일 지나도 전월 없으면 실패. 키 `services.cpi_credential` (없거나 ECOS 인증키 무효 INFO-100 이면 재시도 없이 실패) |
-| `market_ingest_krx_gold_daily` | 14:30 | `market.index_daily` (`KRX_GOLD`) | data.go.kr 금융위원회_일반상품시세정보 금시세 → 대표 종목 **금 99.99_1Kg** 일봉(원/g), `market=KR`·`source=FSC_KRX_GOLD`, 거래일만. 창 = 신규 `from_date`(2025-10-01) / 이후 마지막+1 ∪ 최근 5거래일 ~ T-1, PK upsert. 공표(다음 영업일 13시) 기준 `max_lag_trading_days` 1 넘게 비면 실패. 키 `services.krx_gold_credential` (data_go_kr, 없거나 게이트웨이 키 오류면 재시도 없이 실패). 수동 `start_date`/`end_date` |
+| `market_ingest_krx_gold_daily` | 13:30 | `market.index_daily` (`KRX_GOLD`) | data.go.kr 금융위원회_일반상품시세정보 금시세 → 대표 종목 **금 99.99_1Kg** 일봉(원/g), `market=KR`·`source=FSC_KRX_GOLD`, 거래일만. 창 = 신규 `from_date`(2025-10-01) / 이후 마지막+1 ∪ 최근 5거래일 ~ T-1, PK upsert. 공표(다음 영업일 13시) 기준 `max_lag_trading_days` 1 넘게 비면 실패. 키 `services.krx_gold_credential` (data_go_kr, 없거나 게이트웨이 키 오류면 재시도 없이 실패). 수동 `start_date`/`end_date` |
 | `account_upsert_manual_position_ledger` | 수동 | `account.manual_position_ledger` | 수기 원장 입력 → 해당 계좌 재계산 |
 | `account_rebuild_ledger_assets` | 수동 | `account.asset_daily` | 수기 계좌 기간 재계산 (`end_date` 비우면 최종 계산일) |
 
@@ -336,7 +336,7 @@ airflow/
 | `manual_ledger` | `change_warn_ratio` 0.50 — 예적금 누계 직접 입력 변동 경고 임계 |
 | `price_ingest` | `lookback_days` 365 · `refetch_trading_days` 5 · `tracked_after_sale_days` 30 · `request_interval_sec` 0.35 |
 | `cpi_ingest` | `from_month` 2024-01-01 · `stale_after_day` 10 · `refresh_dashboard_views` false |
-| `krx_gold_ingest` | `from_date` 2025-10-01 · `refetch_trading_days` 5 · `publish_hour` 14 · `max_lag_trading_days` 1 · `refresh_dashboard_views` false |
+| `krx_gold_ingest` | `from_date` 2025-10-01 · `refetch_trading_days` 5 · `publish_hour` 13 · `max_lag_trading_days` 1 · `refresh_dashboard_views` false |
 | `dividend` | 조회 창(`windows`) · `receipt_kinds` · `us_withholding_rate` 0.15 · `extra_kr_codes` · `refresh_dashboard_views` false |
 
 - 계좌 추가·해지(`enabled: false`)·키 교체 = secrets 만 수정
