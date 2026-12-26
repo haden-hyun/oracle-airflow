@@ -141,3 +141,12 @@
 - `upsert_index_prices`: `source` 도 비교·갱신 (전에는 가격이 같으면 출처가 옛 값으로 남고, 가격이 달라도 출처는 안 바뀜). 출처만 바뀌어도 `update_datetime` 갱신
 - `market_ingest_krx_gold_daily` 는 수동 예비 (`schedule=None`) — KIS 가 막혔을 때 실행. 코드·키 설정 유지. 정기 지연 점검(`check_gold_freshness`)의 역할은 `gold_price` 의 창 끝 거래일 행 검증이 대신함
 - 남은 일: 009 적용 → 배포(재시작) → `groups=[gold_price]`·`start_date=2025-10-01` 수동 run (기존 FSC 행 source 전환)
+
+## 2026-12-26 — 공공데이터포털 금 DAG 제거 · 시가 0 적재 실패 수정 (미배포)
+
+- 사용자 결정: 예비로 남겼던 `market_ingest_krx_gold_daily` 제거. 금은 `market_ingest_reference_daily` `gold_price`(KIS `M04020000`)만 — 막히면 예비 없이 실패·알림
+- 삭제: DAG, `clients/krx_gold_client.py`, `config/krx_gold.py`, `pipeline/krx_gold.py`, `tests/test_krx_gold.py`, Asset `source.data_go_kr`, secrets `services.krx_gold_credential`, config `krx_gold_ingest.publish_hour`·`max_lag_trading_days`
+- 유지: `krx_gold_ingest` 나머지 키(`gold_price` 가 씀), provider `data_go_kr`·`holiday_api_credential`(휴장일 DAG), source CHECK 의 `FSC_KRX_GOLD`(마이그레이션 007~009 그대로, 새 마이그레이션 없음)
+- ⚠ 배포 순서: 운영 secrets 에서 `services.krx_gold_credential` 줄을 **먼저** 지운 뒤 코드 배포 — 새 코드는 모르는 키를 거부(extra=forbid)해 secrets 를 읽는 모든 태스크가 실패
+- 되살리는 법: 커밋 `1e5475b` 의 위 파일을 `git checkout 1e5475b -- <파일>` 로 꺼내고, `app_config`·`secrets_config`·`assets`·config yaml·테스트의 해당 줄도 `git diff 1e5475b` 를 보고 되돌림 → 운영 secrets 에 `krx_gold_credential` 다시 입력
+- 결함 수정: 시가·고가·저가가 0 이면 NaN 이 되고 XCom JSON 직렬화가 거부해 금(지수도 같은 구조) 전체 적재가 실패 → `to_index_frame` 이 None(DB NULL)으로 넘김. 테스트가 NaN 을 정상으로 단언하던 것도 직렬화 검사로 바꿈

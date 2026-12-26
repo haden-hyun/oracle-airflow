@@ -177,7 +177,6 @@ class Services(_Strict):
     exchange_rate_credential: Ident              # 환율 조회용 KIS 키
     holiday_api_credential: Ident | None = None  # 휴장일 KASI API 키 (data_go_kr, 선택)
     cpi_credential: Ident | None = None          # 소비자물가지수 ECOS 인증키 (ecos, 선택 — 없으면 CPI DAG 만 실패)
-    krx_gold_credential: Ident | None = None     # KRX 금시세 공공데이터포털 키 (data_go_kr, 선택 — 없으면 금 예비 DAG 만 실패)
 
 
 class SecretsConfig(_Strict):
@@ -220,9 +219,6 @@ class SecretsConfig(_Strict):
         cpi = self.services.cpi_credential
         if cpi is not None and getattr(creds.get(cpi), "provider", None) != "ecos":
             raise ValueError("services.cpi_credential: ecos credential id여야 함")
-        gold = self.services.krx_gold_credential
-        if gold is not None and getattr(creds.get(gold), "provider", None) != "data_go_kr":
-            raise ValueError("services.krx_gold_credential: data_go_kr credential id여야 함")
         return self
 
     def credential(self, cred_id: str) -> Credential:
@@ -267,7 +263,7 @@ class SecretsConfig(_Strict):
         Parameter:
             - cred_id: credential id
         Input: 없음
-        Output: 계좌 id 들 + 서비스 이름("exchange_rate", "holiday_api", "cpi", "krx_gold") 튜플
+        Output: 계좌 id 들 + 서비스 이름("exchange_rate", "holiday_api", "cpi") 튜플
         """
         users = [a.id for a in self.active_accounts() if a.credential == cred_id]
         if self.services.exchange_rate_credential == cred_id:
@@ -276,8 +272,6 @@ class SecretsConfig(_Strict):
             users.append("holiday_api")
         if self.services.cpi_credential == cred_id:
             users.append("cpi")
-        if self.services.krx_gold_credential == cred_id:
-            users.append("krx_gold")
         return tuple(users)
 
     def credentials_in_use(self) -> list[Credential]:

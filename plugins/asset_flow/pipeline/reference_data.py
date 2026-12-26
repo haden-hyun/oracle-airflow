@@ -148,7 +148,7 @@ def collect_gold_prices(kis, windows: list[dict], holidays: dict[str, set[date]]
         df = to_index_frame("domestic_daily_price", rows, w["index_code"], w["market"], w["end"], KIS.GOLD_SOURCE)
         if gap := missing_last_day(w, df, holidays):
             raise RuntimeError(f"금 창 끝 거래일 행 없음: {gap} (받은 행 {len(df)}) — KIS 코드 {kis_code} 미공시 또는 막힘. "
-                               f"계속 실패하면 예비 DAG market_ingest_krx_gold_daily 수동 실행")
+                               f"계속 실패하면 코드 확인 (예비 출처 없음, docs/history.md 2026-12-26)")
         log.info("[%s] %s~%s → %s행", w["index_code"], w["start"], w["end"], len(df))
         records += df.to_dict("records")
     return records

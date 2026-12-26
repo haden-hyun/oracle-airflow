@@ -90,13 +90,13 @@ def test_mask_registers_all_secret_values(monkeypatch, cfg):
 def test_credentials_in_use_and_used_by(template_text, write_yaml, cfg):
     assert cfg.used_by("KIS_ISA") == ("KIS_ISA", "KIS_CMA")
     assert cfg.used_by("KIS_STOCK") == ("KIS_STOCK", "exchange_rate")
-    assert cfg.used_by("DATA_GO_KR") == ("holiday_api", "krx_gold")
+    assert cfg.used_by("DATA_GO_KR") == ("holiday_api",)
     assert "DATA_GO_KR" in {c.id for c in cfg.credentials_in_use()}
     extra = template_text.replace(
         "credentials:\n",
         'credentials:\n  - id: KIS_IRP\n    provider: kis\n    app_key: "<KIS_APPKEY_IRP>"\n'
         '    app_secret: "<KIS_APPSECRET_IRP>"\n    expires_on: 2027-03-31\n', 1,
-    ).replace("  holiday_api_credential: DATA_GO_KR", "").replace("  krx_gold_credential: DATA_GO_KR", "")
+    ).replace("  holiday_api_credential: DATA_GO_KR", "")
     in_use = {c.id for c in sc.load_secrets(write_yaml(extra), mask=False).credentials_in_use()}
     assert "KIS_IRP" not in in_use and "DATA_GO_KR" not in in_use
 

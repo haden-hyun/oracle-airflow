@@ -4,7 +4,7 @@
 - 보유 자산과 무관한 시장 정보를 TaskGroup 4개로 독립 수집 (그룹 사이 의존 없음 — 한 그룹 실패가 다른 그룹을 막지 않음)
 - 공통 선행은 KIS 토큰 대기 하나 (환율·지수·금만, 펀드는 FnGuide)
 - 늦은 run skip 은 그룹별: 환율·펀드 T-1 은 적용(현재값 API), 지수·금·펀드 빈 날짜 보충은 미적용(이력 API — 과거를 덮지 않음)
-- 금은 KIS 공식 문서에 없는 종목코드 → 지수와 그룹을 나눠 막혀도 지수는 적재 (예비 = market_ingest_krx_gold_daily 수동)
+- 금은 KIS 공식 문서에 없는 종목코드 → 지수와 그룹을 나눠 막혀도 지수는 적재
 - 후행: account_ingest_asset_daily (07:00, 환율·기준가 데이터 센서), 시세·배당 DAG
 - 토큰 발급 안 함 (06:50 auth_issue_api_tokens 발급분 사용)
 """
@@ -49,7 +49,7 @@ DAG_DOC = """
 | `gold_price.upload_gold_prices` | PK upsert (가격·출처가 바뀐 행만) |
 | `gold_price.refresh_dashboard_views` | config `krx_gold_ingest.refresh_dashboard_views=true` 일 때만 |
 
-금만 계속 실패하면(코드 막힘) 예비 DAG `market_ingest_krx_gold_daily` 를 수동 실행 (공공데이터포털, 하루 늦음).
+금만 계속 실패하면 코드가 막힌 것 — 예비 출처는 없음 (옛 공공데이터포털 DAG 를 git 에서 되살리는 법 = docs/history.md 2026-12-26).
 
 수동: `groups`(실행할 그룹) · `start_date`/`end_date`(환율 백필 · 지수·금 창) · `extra_fund_codes`
 """

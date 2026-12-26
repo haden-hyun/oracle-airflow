@@ -181,7 +181,7 @@ def test_index_frame_drops_intraday_and_zero_ohlc():
              "ovrs_nmix_hgpr": "7801", "ovrs_nmix_lwpr": "7780"}]
     df = to_index_frame("overseas_index_daily", rows, "SPX", "US", "2026-10-16")
     r = df.to_dict("records")
-    assert len(r) == 1 and r[0]["closing_price"] == 7738.85 and r[0]["opening_price"] != r[0]["opening_price"]
+    assert len(r) == 1 and r[0]["closing_price"] == 7738.85 and r[0]["opening_price"] is None
     assert r[0]["source"] == "KIS_US_INDEX" and r[0]["standard_date"] == "2026-10-16"
 
 

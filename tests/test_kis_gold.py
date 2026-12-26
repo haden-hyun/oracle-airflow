@@ -1,6 +1,7 @@
 """KRX 금(KRX_GOLD) KIS 수집 — market_ingest_reference_daily gold_price 그룹: 창 · 0행/누락 실패 · source · 지수와 격리 (네트워크·DB 없음)."""
 
 import importlib.util
+import json
 import re
 from datetime import date
 from pathlib import Path
@@ -10,7 +11,6 @@ import pytest
 
 from asset_flow import db_manager as db
 from asset_flow.config.kis import KIS
-from asset_flow.config.krx_gold import KRX_GOLD
 from asset_flow.config.schemas import INDEX_COLUMNS
 from asset_flow.pipeline import reference_data as rd
 
@@ -113,12 +113,37 @@ def test_collect_records_source_and_no_intraday():
     last = recs[-1]
     assert (last["index_code"], last["market"], last["source"]) == ("KRX_GOLD", "KR", "KIS_KRX_GOLD")
     assert [last[c] for c in INDEX_COLUMNS[3:7]] == [185500, 187000, 185000, 186000]
-    assert recs[0]["opening_price"] != recs[0]["opening_price"]                         # 0 = 값 없음 (NaN → NULL)
+    assert recs[0]["opening_price"] is None                                             # 0 = 값 없음 (NULL)
+
+
+@pytest.mark.parametrize("over,empty", [
+    ({"stck_oprc": "0", "stck_hgpr": "0", "stck_lwpr": "0"}, {"opening_price", "highest_price", "lowest_price"}),
+    ({"stck_oprc": ""}, {"opening_price"}),
+    ({}, set()),
+])
+def test_gold_zero_ohl_is_json_serializable(over, empty):
+    # XCom 은 NaN 을 거부한다 (allow_nan=False) — 시·고·저 0 인 날 하나 때문에 전체 적재가 실패하면 안 됨
+    from airflow.sdk.serde import serialize
+
+    recs = rd.collect_gold_prices(Kis([_row("20261224", **over), _row("20261223")]), [WINDOW], HOL)
+    assert json.loads(json.dumps(serialize(recs), allow_nan=False)) == recs
+    assert {k for k, v in recs[-1].items() if v is None} == empty and recs[-1]["closing_price"] == 186000
+
+
+def test_index_zero_ohl_is_json_serializable():
+    from airflow.sdk.serde import serialize
+
+    windows = [{"index_code": c, "market": m, "start": "2026-12-18", "end": "2026-12-25"}
+               for c, (m, _) in KIS.MARKET_INDEXES.items()]
+    recs = rd.collect_index_prices(Kis([]), windows, HOL)           # 대역 응답에 시·고·저가 없음
+    assert {r["index_code"] for r in recs} == set(KIS.MARKET_INDEXES)
+    assert json.loads(json.dumps(serialize(recs), allow_nan=False)) == recs
+    assert all(r["opening_price"] is None and r["closing_price"] == 10 for r in recs)
 
 
 @pytest.mark.parametrize("rows", [[], [_row("20261223")], [_row("20261224", "0")]])
 def test_collect_fails_without_last_trading_day(rows):
-    with pytest.raises(RuntimeError, match=r"KRX_GOLD 2026-12-24.*market_ingest_krx_gold_daily"):
+    with pytest.raises(RuntimeError, match=r"KRX_GOLD 2026-12-24.*막힘"):
         rd.collect_gold_prices(Kis(rows), [WINDOW], HOL)
 
 
@@ -128,12 +153,18 @@ def test_collect_holiday_only_window_is_ok():
 
 # ── 상수 · 마이그레이션 · upsert ──
 def test_constants_and_migration():
-    assert KIS.GOLD_CODES == {KRX_GOLD.INDEX_CODE: (KRX_GOLD.MARKET, "M04020000")}
+    assert KIS.GOLD_CODES == {"KRX_GOLD": ("KR", "M04020000")}
     assert not set(KIS.GOLD_CODES) & set(KIS.MARKET_INDEXES)          # 지수 창·수집에 섞이지 않음
-    assert len(KIS.GOLD_SOURCE) <= 20 and KIS.GOLD_SOURCE != KRX_GOLD.SOURCE
+    assert len(KIS.GOLD_SOURCE) <= 20 and KIS.GOLD_SOURCE == "KIS_KRX_GOLD"
     sql = (ROOT / "db" / "migrations" / "009_index_daily_kis_krx_gold.sql").read_text(encoding="utf-8")
     allowed = set(re.findall(r"'(\w+)'", re.search(r"CHECK \(source IN \((.*?)\)\)", sql).group(1)))
-    assert allowed == {*KIS.INDEX_SOURCES.values(), KRX_GOLD.SOURCE, KIS.GOLD_SOURCE}
+    assert allowed == {*KIS.INDEX_SOURCES.values(), "FSC_KRX_GOLD", KIS.GOLD_SOURCE}          # FSC = 옛 공공데이터포털 행
+
+
+def test_gold_config(app):
+    g = app.krx_gold_ingest
+    assert g.from_date == date(2025, 10, 1) and g.from_date < date(2025, 10, 13)   # 대시보드 데이터 시작 이전
+    assert g.refetch_trading_days == 5 and g.refresh_dashboard_views is False
 
 
 def test_upsert_updates_source(monkeypatch):

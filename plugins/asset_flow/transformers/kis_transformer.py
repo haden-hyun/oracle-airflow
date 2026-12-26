@@ -253,7 +253,8 @@ def to_index_frame(name: str, rows: list[dict], index_code: str, market: str, en
         - end: 적재 상한일 YYYY-MM-DD (이후 = 장중 행 제거)
         - source: 출처 값 (기본 = 시장별 지수 출처 KIS.INDEX_SOURCES)
     Input: 없음
-    Output: INDEX_COLUMNS DataFrame (standard_date 오름차순, 종가 0 이하 제거). 행 없으면 빈 DataFrame
+    Output: INDEX_COLUMNS DataFrame (standard_date 오름차순, 종가 0 이하 제거). 행 없으면 빈 DataFrame.
+            시·고·저가 0·없음 = None (NaN 은 XCom JSON 직렬화가 거부 → 전체 적재 실패)
     """
     df = pd.DataFrame(rows)
     if df.empty:
@@ -262,7 +263,8 @@ def to_index_frame(name: str, rows: list[dict], index_code: str, market: str, en
     df["standard_date"] = pd.to_datetime(df["standard_date"], format="%Y%m%d").dt.strftime("%Y-%m-%d")
     for col in _INDEX_NUM:
         df[col] = pd.to_numeric(df[col], errors="coerce") if col in df else float("nan")
-    df[_INDEX_NUM[:3]] = df[_INDEX_NUM[:3]].where(df[_INDEX_NUM[:3]] > 0)      # 시가 등 0 = 값 없음
+    ohl = df[_INDEX_NUM[:3]]
+    df[_INDEX_NUM[:3]] = ohl.astype(object).where(ohl > 0, None)               # 시가 등 0 = 값 없음 (object 라야 None 유지)
     df = df.assign(index_code=index_code, market=market, source=source or KIS.INDEX_SOURCES[market])
     df = df[(df["standard_date"] <= end) & (df["closing_price"] > 0)]
     return df.drop_duplicates("standard_date").sort_values("standard_date")[INDEX_COLUMNS].reset_index(drop=True)

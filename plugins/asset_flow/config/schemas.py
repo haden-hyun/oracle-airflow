@@ -204,7 +204,7 @@ class IndexRecord(TypedDict):
     highest_price: float | None
     lowest_price: float | None
     closing_price: float
-    source: str                     # KIS_KR_INDEX | KIS_US_INDEX | KIS_KRX_GOLD | FSC_KRX_GOLD(예비)
+    source: str                     # KIS_KR_INDEX | KIS_US_INDEX | KIS_KRX_GOLD | FSC_KRX_GOLD(옛 공공데이터포털, 새 적재 없음)
 
 
 class FundPriceRecord(TypedDict):
