@@ -51,7 +51,7 @@ docker compose exec -T airflow-scheduler sh -c 'psql "$AIRFLOW_CONN_POSTGRES_ASS
 | `006_ppd_upbit_kst_comment` | `market.product_price_daily` 가상자산 컬럼 COMMENT → KST 자정 종가 정의 | — | 2026-11-24 |
 | `007_market_index_monthly` | `market.index_monthly` (월 지수, `KR_CPI` 소비자물가지수 총지수) | `market_ingest_cpi_monthly` (10:00) | 적용됨 (2026-12-26 확인) |
 | `008_index_daily_krx_gold` | `market.index_daily` source CHECK 에 `FSC_KRX_GOLD` 추가 (KRX 금시세 `KRX_GOLD`, 원/g) | `market_ingest_krx_gold_daily` (수동 예비) | 적용됨 (2026-12-24 첫 적재) |
-| `009_index_daily_kis_krx_gold` | `market.index_daily` source CHECK 에 `KIS_KRX_GOLD` 추가 (금 출처 KIS 전환, `FSC_KRX_GOLD` 유지) | `market_ingest_reference_daily` `gold_price` (06:55) | 미적용 |
+| `009_index_daily_kis_krx_gold` | `market.index_daily` source CHECK 에 `KIS_KRX_GOLD` 추가 (금 출처 KIS 전환, `FSC_KRX_GOLD` 유지) | `market_ingest_reference_daily` `gold_price` (06:55) | 2026-12-26 |
 
 - 007 번호 재사용 근거: 2026-12-22 커밋의 `007_market_cpi_monthly`(market.cpi_monthly 초안)는 운영 `asset`·대시보드 개발 DB 어디에도 적용 전에 `index_monthly` 로 재설계(2026-12-23)돼 같은 번호로 고쳐 씀 — '적용 후 고치지 않음' 규약 위반 아님. 운영에 `market.cpi_monthly` 가 생긴 적 없음
 - 001 이전 테이블(asset_daily·fund_price_daily·exchange_rate_daily 등)은 이 디렉터리에 정의 없음
