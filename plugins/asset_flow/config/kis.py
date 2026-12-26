@@ -175,6 +175,11 @@ class KIS:
     MARKET_INDEXES: dict[str, tuple[str, str]] = {"KOSPI": ("KR", "0001"), "KOSDAQ": ("KR", "1001"),
                                                   "SPX": ("US", "SPX"), "COMP": ("US", "COMP")}
     INDEX_SOURCES: dict[str, str] = {"KR": "KIS_KR_INDEX", "US": "KIS_US_INDEX"}
+    # KRX 금 99.99_1Kg (원/g) — 국내 종목 일봉 FHKST03010100(J) 의 FID_INPUT_ISCD. 공식 문서에 없는 코드라 예고 없이 막힐 수
+    # 있음(그땐 0행) → 지수와 다른 TaskGroup 으로 격리, 예비 = market_ingest_krx_gold_daily (2026-12-26 실조회: 299거래일
+    # 시·고·저·종가가 공공데이터포털과 전부 일치, KRX 단축코드 04020000 은 0행)
+    GOLD_CODES: dict[str, tuple[str, str]] = {"KRX_GOLD": ("KR", "M04020000")}
+    GOLD_SOURCE: str = "KIS_KRX_GOLD"         # market.index_daily.source (migration 009)
     # 1회 응답 상한: 국내 업종 50행, FHKST03030100 은 100행이면서 '요청 구간의 한국 영업일 수'만큼 (최근 쪽만 남김)
     # → 끝 날짜를 받은 최소일 −1 로 당겨 반복하고, 시작일 앞을 이만큼 더 요청해 구간 끝의 한국 연휴에도 행이 오게 함
     CHART_QUERY_PAD_DAYS: int = 14

@@ -132,3 +132,12 @@
 - 별도 DAG `market_ingest_krx_gold_daily` 14:30 — 06:55 기준 데이터 DAG 에 넣으면 T-1 이 아직 공개 전이라 늘 하루 늦음. 토큰·센서 없음, 하류 없음
 - 키: secrets `services.krx_gold_credential` (data_go_kr, 선택). 운영 secrets 에 data_go_kr 키가 아직 없음 → 사용자 활용신청·키 입력 필요. 키 없음·게이트웨이 키 오류(401/403, 사유 20·30 등) = 재시도 없이 실패
 - 남은 일: 활용신청·키 입력 → 키로 1회 호출해 실제 응답 형식(종목명·숫자 형식) 확인 → 008 적용 → 배포 → 첫 run(2025-10-01 백필) 확인
+
+## 2026-12-26 — KRX 금시세 출처 전환: 공공데이터포털 → KIS (미배포)
+
+- 사용자 결정. 근거: KIS 국내 종목 일봉 FHKST03010100 `M04020000` 이 공공데이터포털과 겹치는 299거래일의 시·고·저·종가 불일치 0, 1거래일 빠름 (T-1 을 06:55 에 받음). KRX 단축코드 `04020000` 은 0행
+- `market_ingest_reference_daily` 에 `gold_price` 그룹 추가 — 창·재수집·창 끝 거래일 행 검증은 지수(KR)와 같은 코드. `M04020000` 은 KIS 공식 문서에 없어 막힐 수 있음 → 지수와 TaskGroup 을 나눠 금만 실패하게
+- `source=KIS_KRX_GOLD` → 마이그레이션 `009_index_daily_kis_krx_gold` (CHECK 확장·COMMENT, 미적용)
+- `upsert_index_prices`: `source` 도 비교·갱신 (전에는 가격이 같으면 출처가 옛 값으로 남고, 가격이 달라도 출처는 안 바뀜). 출처만 바뀌어도 `update_datetime` 갱신
+- `market_ingest_krx_gold_daily` 는 수동 예비 (`schedule=None`) — KIS 가 막혔을 때 실행. 코드·키 설정 유지. 정기 지연 점검(`check_gold_freshness`)의 역할은 `gold_price` 의 창 끝 거래일 행 검증이 대신함
+- 남은 일: 009 적용 → 배포(재시작) → `groups=[gold_price]`·`start_date=2025-10-01` 수동 run (기존 FSC 행 source 전환)

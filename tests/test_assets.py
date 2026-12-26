@@ -29,6 +29,7 @@ def test_asset_names_match_config_tables(app):
     ("market_ingest_reference_daily", "FUND_PRICE", "upload_fund_prices"),
     ("market_ingest_reference_daily", "FUND_PRICE", "fill_nav_gaps"),
     ("market_ingest_reference_daily", "MARKET_INDEX", "upload_index_prices"),
+    ("market_ingest_reference_daily", "MARKET_INDEX", "upload_gold_prices"),
     ("market_ingest_cpi_monthly", "INDEX_MONTHLY", "upsert_cpi"),
     ("market_ingest_krx_gold_daily", "MARKET_INDEX", "upload_gold_prices"),
     ("account_ingest_asset_daily", "ASSET_DAILY", "collect_account"),
@@ -96,6 +97,7 @@ def test_groups_sources_and_mvs():
      {"source.fnguide", "market.trading_holiday"}),
     ("market_ingest_reference_daily", "fund_price.fill_nav_gaps", {"source.fnguide", "market.trading_holiday"}),
     ("market_ingest_reference_daily", "market_index.collect_index_prices", {"source.kis", "market.trading_holiday"}),
+    ("market_ingest_reference_daily", "gold_price.collect_gold_prices", {"source.kis", "market.trading_holiday"}),
     ("market_ingest_cpi_monthly", "fetch_cpi", {"source.ecos"}),
     ("market_ingest_krx_gold_daily", "fetch_gold_prices", {"source.data_go_kr"}),
     ("market_ingest_krx_gold_daily", "plan_gold_window", {"market.trading_holiday"}),
@@ -139,6 +141,7 @@ def test_refresh_dashboard_views_declares_mv_outlets():
                             ("account_upsert_manual_position_ledger", "refresh_dashboard_views"),
                             ("account_ingest_dividend", "refresh_dashboard_views"),
                             ("market_ingest_reference_daily", "market_index.refresh_dashboard_views"),
+                            ("market_ingest_reference_daily", "gold_price.refresh_dashboard_views"),
                             ("market_ingest_cpi_monthly", "refresh_dashboard_views"),
                             ("market_ingest_krx_gold_daily", "refresh_dashboard_views")]:
         task = _load_dag(dag_id).get_task(task_id)

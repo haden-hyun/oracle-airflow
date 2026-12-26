@@ -844,7 +844,7 @@ def get_index_last_dates(engine: Engine) -> dict[str, date]:
 
 def upsert_index_prices(engine: Engine, records: list) -> int:
     """
-    Purpose: 지수 일봉 upsert — 값이 다를 때만 갱신 (DELETE 없음)
+    Purpose: 지수·금 일봉 upsert — 가격이나 출처(source)가 다를 때만 갱신 (DELETE 없음)
     Parameter:
         - engine: 업무 DB 엔진
         - records: INDEX_COLUMNS 레코드 (standard_date 는 YYYY-MM-DD)
@@ -863,10 +863,10 @@ def upsert_index_prices(engine: Engine, records: list) -> int:
             ON CONFLICT (index_code, standard_date) DO UPDATE SET
                    opening_price = EXCLUDED.opening_price, highest_price = EXCLUDED.highest_price,
                    lowest_price = EXCLUDED.lowest_price, closing_price = EXCLUDED.closing_price,
-                   update_datetime = now()
-             WHERE (t.opening_price, t.highest_price, t.lowest_price, t.closing_price)
+                   source = EXCLUDED.source, update_datetime = now()
+             WHERE (t.opening_price, t.highest_price, t.lowest_price, t.closing_price, t.source)
                    IS DISTINCT FROM (EXCLUDED.opening_price, EXCLUDED.highest_price, EXCLUDED.lowest_price,
-                                     EXCLUDED.closing_price)
+                                     EXCLUDED.closing_price, EXCLUDED.source)
         """), [_nan_to_none(r) for r in records])
     return len(records)
 

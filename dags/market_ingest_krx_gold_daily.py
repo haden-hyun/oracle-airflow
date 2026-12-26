@@ -1,8 +1,9 @@
 """
-KRX 금시장 일별 시세 수집·적재 DAG (매일 13:30 KST) → market.index_daily (index_code = KRX_GOLD, 원/g)
+KRX 금시장 일별 시세 수집·적재 DAG (수동 예비 — KIS 가 막혔을 때만 실행) → market.index_daily (index_code = KRX_GOLD, 원/g)
 
+- 매일 적재는 06:55 market_ingest_reference_daily gold_price 그룹 (KIS, 2026-12-26 전환). KIS 코드는 공식 문서에 없어 이 DAG 를 예비로 유지
 - 원천: 공공데이터포털 '금융위원회_일반상품시세정보' 금시세(getGoldPriceInfo_V3), 대표 종목 금 99.99_1Kg
-- 공표: 기준일 다음 영업일 13:00 이후 (금요일분 = 월요일) → 06:55 기준 데이터 DAG 에 두면 늘 하루 더 늦어 별도 DAG, 13:30
+- 공표: 기준일 다음 영업일 13:00 이후 (금요일분 = 월요일) → 13:00 이후 실행해야 T-1 까지 받음
 - 창: 신규 = config krx_gold_ingest.from_date(2025-10-01), 이후 = 마지막+1 과 최근 n 거래일 중 이른 날 ~ T-1 → PK upsert (멱등)
 - 키: secrets services.krx_gold_credential (data_go_kr). 없거나 게이트웨이 키 오류(활용신청 안 됨 등)면 재시도 없이 실패
 - 독립 DAG (아침 06:00~07:50 체인과 무관, 토큰·센서 없음, 하류 센서 없음)
@@ -18,6 +19,11 @@ from asset_flow.assets import (MARKET_INDEX, MV_COST_BASIS_KRW, MV_POSITION_DAIL
 from asset_flow.runtime import KST, kst_run_end
 
 DAG_DOC = """
+### 수동 예비 (정기 실행 없음)
+매일 적재는 06:55 `market_ingest_reference_daily` 의 `gold_price` 그룹(KIS)이 한다. **KIS 가 막혔을 때(그 그룹이 계속 실패할 때) 수동 실행**한다.
+- 기준일 다음 영업일 13:00 이후 실행해야 T-1 까지 받는다. KIS 가 복구될 때까지 필요한 날마다 실행 (비워 두면 마지막+1 부터 자동 창)
+- 적재 행의 `source` 는 `FSC_KRX_GOLD` 가 된다. KIS 가 복구되면 최근 5거래일은 다음 run 이, 그 이전은 `groups=[gold_price]` 재수집이 KIS 로 되돌린다
+
 ### 목적
 대시보드 홈 '시장' 카드의 **금(KRX, 원/g)** 원천. KRX 금시장 금 99.99_1Kg 일봉(시가·고가·저가·종가, 원/g)을
 `market.index_daily` 에 `index_code = KRX_GOLD`, `market = KR`, `source = FSC_KRX_GOLD` 로 적재한다 (거래일만, 이월 없음).
@@ -36,16 +42,16 @@ DAG_DOC = """
 
 @dag(
     dag_id="market_ingest_krx_gold_daily",
-    description="매일 13:30 KRX 금시장 금 99.99_1Kg 일봉(원/g) 수집·적재 → market.index_daily KRX_GOLD",
+    description="[수동 예비 — KIS 가 막혔을 때 실행] KRX 금시장 금 99.99_1Kg 일봉(원/g) 수집·적재 → market.index_daily KRX_GOLD",
     doc_md=DAG_DOC,
-    schedule="30 13 * * *",
+    schedule=None,                         # 수동 예비 — 정기 적재는 market_ingest_reference_daily gold_price (KIS)
     start_date=datetime(2024, 1, 1, tzinfo=KST),
     catchup=False,
     max_active_runs=1,
     default_args={"owner": "haejun", "retries": 1, "retry_delay": timedelta(minutes=5),
                   "on_failure_callback": discord_failure_callback},
     on_success_callback=discord_recovery_callback,
-    tags=["market", "gold", "KRX", "data.go.kr", "daily", "ingestion"],
+    tags=["market", "gold", "KRX", "data.go.kr", "manual", "fallback", "ingestion"],
     params={
         "start_date": Param("", type="string", description="YYYY-MM-DD. 비우면 자동 창 (신규 = config from_date)"),
         "end_date": Param("", type="string", description="YYYY-MM-DD. 비우면 T-1 (T-1 보다 늦으면 T-1)"),

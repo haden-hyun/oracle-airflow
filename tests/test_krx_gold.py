@@ -370,6 +370,7 @@ def test_dag_structure():
     assert {o.name for o in t["upload_gold_prices"].outlets} == {"market.index_daily"}
     assert t["fetch_gold_prices"].retries == 3 and t["check_gold_freshness"].retries == 0
     assert dag.max_active_runs == 1 and not dag.catchup and dag.dag_id == "market_ingest_krx_gold_daily"
+    assert dag.schedule is None and "KIS 가 막혔을 때" in dag.description      # 수동 예비 (정기 적재 = KIS gold_price)
 
 
 def _secrets(cred="DATA_GO_KR"):

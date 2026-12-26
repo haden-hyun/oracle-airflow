@@ -1,6 +1,7 @@
 """
-KRX 금시장 일별 시세 상수 — 공공데이터포털 '금융위원회_일반상품시세정보'(15094805) 금시세 오퍼레이션
+KRX 금시장 일별 시세 상수 — 공공데이터포털 '금융위원회_일반상품시세정보'(15094805) 금시세 오퍼레이션 (수동 예비 출처)
 
+- 매일 적재는 KIS (config/kis.py GOLD_CODES, market_ingest_reference_daily gold_price 그룹) — 이 출처는 KIS 가 막혔을 때만
 - 조회: GET {URL}?serviceKey=…&resultType=json&beginBasDt=YYYYMMDD&endBasDt=YYYYMMDD(미만)&pageNo&numOfRows
 - 응답: {"response": {"header": {"resultCode": "00", …}, "body": {"totalCount", "items": {"item": [...]}}}}
   item 필드: basDt · srtnCd · isinCd · itmsNm · clpr(종가) · vs · fltRt · mkp(시가) · hipr(고가) · lopr(저가) · trqu · trPrc

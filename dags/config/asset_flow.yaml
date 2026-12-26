@@ -62,12 +62,13 @@ cpi_ingest:                                  # market_ingest_cpi_monthly (매일
   stale_after_day: 10                        # 매월 10일이 지나도 지수별 전월 값이 없으면 실패·알림 (통계청 공표 = 월초 첫 주)
   refresh_dashboard_views: false             # CPI 가 대시보드 MV 입력이 되면 true (현재 MV 는 CPI 를 안 씀)
 
-krx_gold_ingest:                             # market_ingest_krx_gold_daily (매일 13:30) → market.index_daily (index_code KRX_GOLD, 원/g)
-                                             # 원천 = 공공데이터포털 금융위원회_일반상품시세정보 금시세, 대표 종목 금 99.99_1Kg (plugins config/krx_gold.py)
+krx_gold_ingest:                             # KRX 금 99.99_1Kg → market.index_daily (index_code KRX_GOLD, 원/g)
+                                             # 매일 = market_ingest_reference_daily gold_price 06:55 (KIS M04020000, plugins config/kis.py GOLD_CODES)
+                                             # 수동 예비 = market_ingest_krx_gold_daily (공공데이터포털 금시세, plugins config/krx_gold.py) — KIS 가 막혔을 때
   from_date: 2025-10-01                      # 첫 적재일 (대시보드 데이터 2025-10-13 보다 앞서)
-  refetch_trading_days: 5                    # 매일 최근 n 거래일 재수집 (정정·늦은 공표)
-  publish_hour: 13                           # 기준일 다음 거래일 13시(KST)부터 있어야 함 (공식 '영업일 하루 뒤 오후 1시 이후', DAG 13:30 실행)
-  max_lag_trading_days: 1                    # 1거래일 지연은 허용(다음 run 이 채움), 2거래일 넘게 비면 실패·알림
+  refetch_trading_days: 5                    # 매일 최근 n 거래일 재수집 (정정·누락)
+  publish_hour: 13                           # 예비 DAG 만: 기준일 다음 거래일 13시(KST)부터 있어야 함 (공식 '영업일 하루 뒤 오후 1시 이후')
+  max_lag_trading_days: 1                    # 예비 DAG 만: 1거래일 지연은 허용, 2거래일 넘게 비면 실패·알림
   refresh_dashboard_views: false             # 금 시세가 대시보드 MV 입력이 되면 true (현재 MV 는 index_daily 를 안 씀)
 
 manual_ledger:                               # account_upsert_manual_position_ledger (수동)

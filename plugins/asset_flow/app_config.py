@@ -120,6 +120,7 @@ class CpiIngest(_Strict):
 
 
 class KrxGoldIngest(_Strict):
+    # from_date·refetch_trading_days·refresh_dashboard_views = KIS(gold_price 그룹)·예비 DAG 공통, 나머지 둘은 예비 DAG 만
     from_date: date                                     # 첫 적재일 (백필 시작 — 대시보드 데이터 시작 이전)
     refetch_trading_days: int = Field(ge=1, le=30)      # 매일 재수집 거래일 수 (정정·늦은 공표 흡수)
     publish_hour: int = Field(ge=0, le=23)              # 기준일 다음 거래일 이 시(KST)부터 공표된 것으로 봄 (공식 13시 + 여유)

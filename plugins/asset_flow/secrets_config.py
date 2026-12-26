@@ -177,7 +177,7 @@ class Services(_Strict):
     exchange_rate_credential: Ident              # 환율 조회용 KIS 키
     holiday_api_credential: Ident | None = None  # 휴장일 KASI API 키 (data_go_kr, 선택)
     cpi_credential: Ident | None = None          # 소비자물가지수 ECOS 인증키 (ecos, 선택 — 없으면 CPI DAG 만 실패)
-    krx_gold_credential: Ident | None = None     # KRX 금시세 공공데이터포털 키 (data_go_kr, 선택 — 없으면 금 DAG 만 실패)
+    krx_gold_credential: Ident | None = None     # KRX 금시세 공공데이터포털 키 (data_go_kr, 선택 — 없으면 금 예비 DAG 만 실패)
 
 
 class SecretsConfig(_Strict):

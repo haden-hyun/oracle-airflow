@@ -246,9 +246,9 @@ def test_reference_dag_groups_are_independent():
                 assert group[tid] == group[up], f"{up} → {tid} 그룹 간 의존"
     assert t["wait_for_token"].downstream_task_ids == {
         "exchange_rate.fetch_exchange_rates", "exchange_rate.backfill_exchange_rates",
-        "market_index.collect_index_prices"}
+        "market_index.collect_index_prices", "gold_price.collect_gold_prices"}
     assert not any(tid.startswith("fund_price.") for tid in t["wait_for_token"].downstream_task_ids)
-    assert dag.params["groups"] == ["exchange_rate", "fund_price", "market_index"]
+    assert dag.params["groups"] == ["exchange_rate", "fund_price", "market_index", "gold_price"]
     assert t["fund_price.upload_fund_prices"].upstream_task_ids == {"fund_price.get_standard_date",
                                                                    "fund_price.collect_fund_prices"}
     assert t["market_index.refresh_dashboard_views"].upstream_task_ids == {"market_index.upload_index_prices"}

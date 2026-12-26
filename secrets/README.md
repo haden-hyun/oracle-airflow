@@ -25,10 +25,10 @@
 
 | 키 | 쓰는 DAG | 비고 |
 |---|---|---|
-| `exchange_rate_credential` (필수, KIS) | 환율 06:55 · **시세 07:10 · 배당 일정 07:20** | 이 키 토큰이 없으면 세 DAG 모두 센서 대기 → 실패 |
+| `exchange_rate_credential` (필수, KIS) | 환율·지수·금 06:55 · **시세 07:10 · 배당 일정 07:20** | 이 키 토큰이 없으면 세 DAG 모두 센서 대기 → 실패 |
 | `holiday_api_credential` (선택, `data_go_kr`) | 휴장일 06:00 | |
 | `cpi_credential` (선택, `ecos`) | CPI 10:00 `market_ingest_cpi_monthly` | 없으면 그 DAG 만 '키 미설정'으로 실패 (재시도 없음) |
-| `krx_gold_credential` (선택, `data_go_kr`) | 금시세 14:30 `market_ingest_krx_gold_daily` | 휴장일 키와 같은 credential 을 가리켜도 됨 (data.go.kr 키는 계정 단위, **API 별 활용신청 필요** — '금융위원회_일반상품시세정보'). 없거나 게이트웨이 키 오류면 그 DAG 만 재시도 없이 실패 |
+| `krx_gold_credential` (선택, `data_go_kr`) | 금시세 수동 예비 `market_ingest_krx_gold_daily` (매일 적재는 KIS — `exchange_rate_credential`) | 휴장일 키와 같은 credential 을 가리켜도 됨 (data.go.kr 키는 계정 단위, **API 별 활용신청 필요** — '금융위원회_일반상품시세정보'). 없거나 게이트웨이 키 오류면 그 DAG 만 재시도 없이 실패 |
 
 - 배당 원장(CTRGA011R)은 계좌별 자기 `credential` 토큰 사용
 - 토큰 발급 대상 = 활성 계좌·`services` 가 참조하는 credential 만 (`auth_issue_api_tokens`, `TOKEN_ISSUE_ENABLED=true` 일 때)

@@ -122,15 +122,15 @@ airflow/
 06:00  market_ingest_trading_holiday          (독립, 변경 없으면 알림 skip)
 06:50  auth_issue_api_tokens                  ← KIS 토큰 발급은 여기서만
          │ 센서: 유효 토큰
-06:55  market_ingest_reference_daily          [exchange_rate] [fund_price] [market_index] — 그룹끼리 독립
-         │ 센서: 기준일 환율 4종 · 필요 펀드 기준가 (지수는 하류 센서 없음)
+06:55  market_ingest_reference_daily          [exchange_rate] [fund_price] [market_index] [gold_price] — 그룹끼리 독립
+         │ 센서: 기준일 환율 4종 · 필요 펀드 기준가 (지수·금은 하류 센서 없음)
 07:00  account_ingest_asset_daily
          collect_account × 활성 계좌 → refresh_dashboard_views
          │ 센서: T-1 asset_daily (데이터 존재)
 07:10  market_ingest_product_price_daily      (센서: 토큰 · API 수집 계좌 전부의 T-1 asset_daily)
 07:20  account_ingest_dividend                (센서: 토큰 · 미국 추정 단계만 kis_stock 계좌 T-1 asset_daily)
 10:00  market_ingest_cpi_monthly              (독립, ECOS 소비자물가지수 — 공표 다음 run 에 새 달)
-13:30  market_ingest_krx_gold_daily           (독립, KRX 금시세 — data.go.kr 가 기준일 다음 영업일 13:00 이후 공개)
+수동   market_ingest_krx_gold_daily           (예비, KRX 금시세 data.go.kr — KIS gold_price 그룹이 막혔을 때만)
 ```
 
 ## DAG
@@ -139,12 +139,12 @@ airflow/
 |---|---|---|---|
 | `market_ingest_trading_holiday` | 06:00 | `market.trading_holiday` | 평일 휴장일 3년치, `is_manual` 보호, 변경 시 알림 |
 | `auth_issue_api_tokens` | 06:50 | `data/tokens/tokens.json` | 활성 계좌·services 참조 KIS 키만 발급, 지문 변경 키만 재발급 / 키 만료 알림 D-14·D-7·D-3~ |
-| `market_ingest_reference_daily` | 06:55 | `market.exchange_rate_daily` · `market.fund_price_daily` · `market.index_daily` | 시장 기준 데이터 TaskGroup 3개 (아래 표) |
+| `market_ingest_reference_daily` | 06:55 | `market.exchange_rate_daily` · `market.fund_price_daily` · `market.index_daily` | 시장 기준 데이터 TaskGroup 4개 (아래 표) |
 | `account_ingest_asset_daily` | 07:00 | `account.asset_daily` | 계좌당 1 태스크, 0건이면 DELETE 전 실패(기존분 보존) |
 | `market_ingest_product_price_daily` | 07:10 | `market.product` · `market.product_price_daily` · `market.fund_price_daily`(빈 날짜) | 원주가 1년 유지, 빈 구간 + 최근 5거래일 재수집, 추적 종목 3거래일 지연 시 실패 |
 | `account_ingest_dividend` | 07:20 | `market.dividend_event` · `account.dividend_receipt` | 일정 T−400~+60(국내)/+120(미국)·원장 T−100, UPSERT(DELETE 없음), 미국은 추정 원장(원천징수 15%) |
 | `market_ingest_cpi_monthly` | 10:00 | `market.index_monthly` | 지수 목록 = `config/ecos.py` `ECOS.MONTHLY_INDEXES` (지금 `KR_CPI` = ECOS 901Y009 총지수, 월, 2020=100). 매일 `from_month`(2024-01)부터 지수별 전체 재조회 → `(standard_date, index_code)` upsert, 기준연도 개편(unit_name 변경) = Discord 알림, `stale_after_day` 10일 지나도 전월 없으면 실패. 키 `services.cpi_credential` (없거나 ECOS 인증키 무효 INFO-100 이면 재시도 없이 실패) |
-| `market_ingest_krx_gold_daily` | 13:30 | `market.index_daily` (`KRX_GOLD`) | data.go.kr 금융위원회_일반상품시세정보 금시세 → 대표 종목 **금 99.99_1Kg** 일봉(원/g), `market=KR`·`source=FSC_KRX_GOLD`, 거래일만. 창 = 신규 `from_date`(2025-10-01) / 이후 마지막+1 ∪ 최근 5거래일 ~ T-1, PK upsert. 공표(다음 영업일 13시) 기준 `max_lag_trading_days` 1 넘게 비면 실패. 키 `services.krx_gold_credential` (data_go_kr, 없거나 게이트웨이 키 오류면 재시도 없이 실패). 수동 `start_date`/`end_date` |
+| `market_ingest_krx_gold_daily` | 수동 (예비) | `market.index_daily` (`KRX_GOLD`) | **KIS 가 막혔을 때만 수동 실행** (정기 적재 = 06:55 `gold_price`). data.go.kr 금융위원회_일반상품시세정보 금시세 → 대표 종목 **금 99.99_1Kg** 일봉(원/g), `market=KR`·`source=FSC_KRX_GOLD`, 거래일만. 창 = 신규 `from_date`(2025-10-01) / 이후 마지막+1 ∪ 최근 5거래일 ~ T-1, PK upsert. 공표(다음 영업일 13시 → 그 뒤 실행) 기준 `max_lag_trading_days` 1 넘게 비면 실패. 키 `services.krx_gold_credential` (data_go_kr, 없거나 게이트웨이 키 오류면 재시도 없이 실패). 수동 `start_date`/`end_date` |
 | `account_upsert_manual_position_ledger` | 수동 | `account.manual_position_ledger` | 수기 원장 입력 → 해당 계좌 재계산 |
 | `account_rebuild_ledger_assets` | 수동 | `account.asset_daily` | 수기 계좌 기간 재계산 (`end_date` 비우면 최종 계산일) |
 
@@ -155,16 +155,19 @@ airflow/
 | `exchange_rate` | `market.exchange_rate_daily` | USD·JPY·GBP·EUR T-1, 달력일(주말·휴일 = 직전 고시). GBP·EUR 은 달러 기준 → 원/달러로 교차 환산 |
 | `fund_price` | `market.fund_price_daily` | FnGuide 기준가(T-1 이하 최신 = 휴일 이월), 값 없거나 지연된 코드는 실패·알림 (다음 날 `fill_nav_gaps` 가 보충) |
 | `market_index` | `market.index_daily` | 코스피·코스닥(FHKUP03500100) · S&P 500·나스닥 종합(FHKST03030100 `N`) 일봉, 거래일만, 최근 5거래일 재수집, 신규면 `reference_ingest.market_index.from_date` 부터 |
+| `gold_price` | `market.index_daily` | KRX 금 99.99_1Kg 일봉 원/g (`KRX_GOLD`, `market=KR`, `source=KIS_KRX_GOLD`) — KIS 국내 종목 일봉 FHKST03010100 `M04020000`, 창·검증 규칙은 코스피와 같음, 신규면 `krx_gold_ingest.from_date`(2025-10-01) 부터 |
 
-- 그룹 사이 의존 없음 — 한 그룹 실패가 다른 그룹을 막지 않음 (run 은 실패 표시). 공통 선행은 `wait_for_token` (환율·지수만)
-- 늦은 정기 run skip: 환율·펀드만 (현재값 API). 지수는 이력 API 라 skip 없음
+- 그룹 사이 의존 없음 — 한 그룹 실패가 다른 그룹을 막지 않음 (run 은 실패 표시). 공통 선행은 `wait_for_token` (환율·지수·금만)
+- 늦은 정기 run skip: 환율·펀드만 (현재값 API). 지수·금은 이력 API 라 skip 없음
+- 금 코드 `M04020000` 은 KIS 공식 문서에 없음 → 막히면 `gold_price` 만 실패(0행·창 끝 거래일 행 없음 = 재시도 후 알림), 지수·환율은 적재. 계속 실패하면 예비 `market_ingest_krx_gold_daily` 수동 실행
+  - 창 끝 거래일(T-1) 행을 매번 검증하므로 별도 지연 점검 없음 (1거래일만 늦어도 실패·알림)
 - 환율 오류 응답(rt_cd≠0 · output1 없음)은 fetch 에서 실패(msg_cd·msg1) → 재시도 = 재조회 (5회, 최소 30·60·120·120·120초, 최대 약 9분 — 07:00 센서 600초 안)
 - 지수 US 상한 = 뉴욕 16:30 이 지난 마지막 날짜 (장중 수동 run 이 확정 전 값을 넣지 않게). 창 끝 거래일 행이 없으면 실패·재시도
 - KIS 기간 조회(FHKST03030100)는 1회 100행이면서 **요청 구간의 한국 영업일 수**만큼만 준다 → `get_chart_history` 가 끝 날짜를 당겨 반복 (국내 업종은 50행)
 - 수동 Param: `groups`(실행할 그룹) · `start_date`/`end_date` · `extra_fund_codes`
   - 환율 백필: `groups=[exchange_rate]`, `start_date` 지정 → 이력 → 달력일 이월 → **빈 날만** INSERT (매일 경로는 skip). 끝나면 `CALL dashboard.refresh_views()`
-  - 지수 재수집: `groups=[market_index]`, `start_date`/`end_date` → upsert
-- 지수 MV 갱신: `reference_ingest.market_index.refresh_dashboard_views` (현재 false → skip)
+  - 지수·금 재수집: `groups=[market_index]` 또는 `[gold_price]`, `start_date`/`end_date` → upsert (가격이나 `source` 가 다른 행만 갱신)
+- 지수 MV 갱신: `reference_ingest.market_index.refresh_dashboard_views` (현재 false → skip), 금은 `krx_gold_ingest.refresh_dashboard_views`
 
 ### 시세 DAG `market_ingest_product_price_daily` (07:10)
 
@@ -230,12 +233,12 @@ airflow/
 | 30분 | `market_ingest_product_price_daily` · `account_ingest_dividend` |
 
 - 지연 정기 run (3시간 초과) → 수집 skip (현재값 API 가 과거 기준일을 덮지 않게)
-  - 시세·배당 DAG · 기준 데이터 `market_index` 그룹은 예외 — 이력 API 라 skip 없음
+  - 시세·배당 DAG · 기준 데이터 `market_index`·`gold_price` 그룹은 예외 — 이력 API 라 skip 없음
 - KIS 토큰 발급은 `auth_issue_api_tokens` 만, 그것도 `TOKEN_ISSUE_ENABLED=true` 일 때만
   - 기준 데이터·시세·배당 DAG 는 발급 안 함, 토큰 없으면 센서 대기 → 실패·알림
-  - 환율·지수·시세·배당 일정은 `services.exchange_rate_credential` 키, 배당 원장은 각 계좌 키 사용
+  - 환율·지수·금·시세·배당 일정은 `services.exchange_rate_credential` 키, 배당 원장은 각 계좌 키 사용
 - MV 갱신 `CALL dashboard.refresh_views()`: 자산·수기 DAG 마지막 태스크 (일부 실패해도 갱신, run 은 실패 유지)
-  - 시세 DAG · 기준 데이터 환율·펀드는 갱신 안 함, 배당 DAG · 지수 그룹은 config 스위치
+  - 시세 DAG · 기준 데이터 환율·펀드는 갱신 안 함, 배당 DAG · 지수·금 그룹은 config 스위치
 - Airflow Asset = 계보·이력 표시 전용 (스케줄 미사용, 대시보드 '데이터 › 흐름' 탭이 REST 로 읽음)
   - `outlets`: 적재 테이블 · `refresh_dashboard_views`(finalize) → MV `dashboard.mv_position_daily`·`mv_cost_basis_krw`
   - `inlets`: 외부 API·수기 입력 → `source.kis`·`upbit`·`fnguide`·`kasi`·`ecos`·`data_go_kr`·`manual` (이름만), 다른 DAG 가 쓴 테이블을 읽으면 그 테이블 (같은 DAG 가 쓰는 테이블은 제외 — 자기 순환 방지. DAG 사이 고리는 남음: 자산 DAG → `asset_daily` → 시세 DAG → `fund_price_daily` → 자산 DAG)
@@ -336,7 +339,7 @@ airflow/
 | `manual_ledger` | `change_warn_ratio` 0.50 — 예적금 누계 직접 입력 변동 경고 임계 |
 | `price_ingest` | `lookback_days` 365 · `refetch_trading_days` 5 · `tracked_after_sale_days` 30 · `request_interval_sec` 0.35 |
 | `cpi_ingest` | `from_month` 2024-01-01 · `stale_after_day` 10 · `refresh_dashboard_views` false |
-| `krx_gold_ingest` | `from_date` 2025-10-01 · `refetch_trading_days` 5 · `publish_hour` 13 · `max_lag_trading_days` 1 · `refresh_dashboard_views` false |
+| `krx_gold_ingest` | KIS `gold_price`·예비 DAG 공통 `from_date` 2025-10-01 · `refetch_trading_days` 5 · `refresh_dashboard_views` false / 예비 DAG 만 `publish_hour` 13 · `max_lag_trading_days` 1 |
 | `dividend` | 조회 창(`windows`) · `receipt_kinds` · `us_withholding_rate` 0.15 · `extra_kr_codes` · `refresh_dashboard_views` false |
 
 - 계좌 추가·해지(`enabled: false`)·키 교체 = secrets 만 수정
@@ -356,7 +359,8 @@ airflow/
 | `pipeline/dividend.py` | 배당 조회 창·일정·원장·미국 추정 |
 | `pipeline/ledger_rebuild.py` | 수기 계좌 재계산 |
 | `pipeline/fund_nav.py` | 펀드 기준가 수집 (FnGuide) · 빈 날짜 보충 · 보충 알림 |
-| `pipeline/krx_gold.py` | KRX 금시세 창·응답 해석·대표 종목 선택·공표 규칙 지연 점검 |
+| `pipeline/reference_data.py` | 지수·KRX 금(KIS) 창·수집·창 끝 행 검증, 환율 이력 백필 |
+| `pipeline/krx_gold.py` | KRX 금시세(예비 data.go.kr) 창·응답 해석·대표 종목 선택·공표 규칙 지연 점검 |
 | `ops/key_expiry.py` | 키 만료·설정 정합성 점검 |
 | `holiday.py` | 휴장일 계산·변경 비교 |
 | `db_manager.py` | 자산 DB 읽기·쓰기 (쓰기 가드) |

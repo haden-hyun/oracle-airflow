@@ -184,6 +184,8 @@ CHART_RENAME: dict[str, dict[str, str]] = {
         "ovrs_nmix_lwpr": "lowest_price",
         "ovrs_nmix_prpr": "closing_price",
     },
+    # KRX 금 — 국내 종목 일봉과 같은 응답 (index_daily 엔 거래량 열이 없어 INDEX_COLUMNS 선택에서 빠짐)
+    "domestic_daily_price": PRICE_RENAME["domestic_daily_price"],
     "exchange_rate": {                      # 환율 이력 — 종가가 매매기준율
         "stck_bsop_date": "standard_date",
         "ovrs_nmix_oprc": "opening_price",
@@ -196,13 +198,13 @@ CHART_RENAME: dict[str, dict[str, str]] = {
 
 class IndexRecord(TypedDict):
     standard_date: str
-    index_code: str                 # KOSPI | KOSDAQ | SPX | COMP
+    index_code: str                 # KOSPI | KOSDAQ | SPX | COMP | KRX_GOLD
     market: str                     # KR | US
     opening_price: float | None
     highest_price: float | None
     lowest_price: float | None
     closing_price: float
-    source: str                     # KIS_KR_INDEX | KIS_US_INDEX
+    source: str                     # KIS_KR_INDEX | KIS_US_INDEX | KIS_KRX_GOLD | FSC_KRX_GOLD(예비)
 
 
 class FundPriceRecord(TypedDict):
