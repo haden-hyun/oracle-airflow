@@ -153,7 +153,7 @@ airflow/
 | `exchange_rate` | `market.exchange_rate_daily` | USD·JPY·GBP·EUR T-1, 달력일(주말·휴일 = 직전 고시). GBP·EUR 은 달러 기준 → 원/달러로 교차 환산 |
 | `fund_price` | `market.fund_price_daily` | FnGuide 기준가(T-1 이하 최신 = 휴일 이월), 값 없거나 지연된 코드는 실패·알림 (다음 날 `fill_nav_gaps` 가 보충) |
 | `market_index` | `market.index_daily` | 코스피·코스닥(FHKUP03500100) · S&P 500·나스닥 종합(FHKST03030100 `N`) 일봉, 거래일만, 최근 5거래일 재수집, 신규면 `reference_ingest.market_index.from_date` 부터 |
-| `gold_price` | `market.index_daily` | KRX 금 99.99_1Kg 일봉 원/g (`KRX_GOLD`, `market=KR`, `source=KIS_KRX_GOLD`) — KIS 국내 종목 일봉 FHKST03010100 `M04020000`, 창·검증 규칙은 코스피와 같음, 신규면 `krx_gold_ingest.from_date`(2025-10-01) 부터 |
+| `gold_price` | `market.index_daily` | KRX 금 99.99_1Kg 일봉 원/g (`KRX_GOLD`, `market=KR`, `source=KIS_KRX_GOLD`) — KIS 국내 종목 일봉 FHKST03010100 `M04020000`, 창·검증 규칙은 코스피와 같음, 신규면 `reference_ingest.gold_price.from_date`(2025-10-01) 부터 |
 
 - 그룹 사이 의존 없음 — 한 그룹 실패가 다른 그룹을 막지 않음 (run 은 실패 표시). 공통 선행은 `wait_for_token` (환율·지수·금만)
 - 늦은 정기 run skip: 환율·펀드만 (현재값 API). 지수·금은 이력 API 라 skip 없음
@@ -165,7 +165,7 @@ airflow/
 - 수동 Param: `groups`(실행할 그룹) · `start_date`/`end_date` · `extra_fund_codes`
   - 환율 백필: `groups=[exchange_rate]`, `start_date` 지정 → 이력 → 달력일 이월 → **빈 날만** INSERT (매일 경로는 skip). 끝나면 `CALL dashboard.refresh_views()`
   - 지수·금 재수집: `groups=[market_index]` 또는 `[gold_price]`, `start_date`/`end_date` → upsert (가격이나 `source` 가 다른 행만 갱신)
-- 지수 MV 갱신: `reference_ingest.market_index.refresh_dashboard_views` (현재 false → skip), 금은 `krx_gold_ingest.refresh_dashboard_views`
+- 지수 MV 갱신: `reference_ingest.market_index.refresh_dashboard_views` (현재 false → skip), 금은 `reference_ingest.gold_price.refresh_dashboard_views`
 
 ### 시세 DAG `market_ingest_product_price_daily` (07:10)
 
@@ -337,7 +337,8 @@ airflow/
 | `manual_ledger` | `change_warn_ratio` 0.50 — 예적금 누계 직접 입력 변동 경고 임계 |
 | `price_ingest` | `lookback_days` 365 · `refetch_trading_days` 5 · `tracked_after_sale_days` 30 · `request_interval_sec` 0.35 |
 | `cpi_ingest` | `from_month` 2024-01-01 · `stale_after_day` 10 · `refresh_dashboard_views` false |
-| `krx_gold_ingest` | KIS `gold_price` 그룹 — `from_date` 2025-10-01 · `refetch_trading_days` 5 · `refresh_dashboard_views` false |
+| `reference_ingest.market_index` | 지수 — `from_date` 2025-10-13 · `refetch_trading_days` 5 · `refresh_dashboard_views` false |
+| `reference_ingest.gold_price` | KRX 금 — `from_date` 2025-10-01 · `refetch_trading_days` 5 · `refresh_dashboard_views` false |
 | `dividend` | 조회 창(`windows`) · `receipt_kinds` · `us_withholding_rate` 0.15 · `extra_kr_codes` · `refresh_dashboard_views` false |
 
 - 계좌 추가·해지(`enabled: false`)·키 교체 = secrets 만 수정

@@ -134,7 +134,7 @@ def test_index_zero_ohl_is_json_serializable():
     from airflow.sdk.serde import serialize
 
     windows = [{"index_code": c, "market": m, "start": "2026-12-18", "end": "2026-12-25"}
-               for c, (m, _) in KIS.MARKET_INDEXES.items()]
+               for c, (m, *_) in KIS.MARKET_INDEXES.items()]
     recs = rd.collect_index_prices(Kis([]), windows, HOL)           # 대역 응답에 시·고·저가 없음
     assert {r["index_code"] for r in recs} == set(KIS.MARKET_INDEXES)
     assert json.loads(json.dumps(serialize(recs), allow_nan=False)) == recs
@@ -153,18 +153,31 @@ def test_collect_holiday_only_window_is_ok():
 
 # ── 상수 · 마이그레이션 · upsert ──
 def test_constants_and_migration():
-    assert KIS.GOLD_CODES == {"KRX_GOLD": ("KR", "M04020000")}
+    assert KIS.GOLD_CODES == {"KRX_GOLD": ("KR", "M04020000", "domestic_daily_price", "KIS_KRX_GOLD")}
     assert not set(KIS.GOLD_CODES) & set(KIS.MARKET_INDEXES)          # 지수 창·수집에 섞이지 않음
-    assert len(KIS.GOLD_SOURCE) <= 20 and KIS.GOLD_SOURCE == "KIS_KRX_GOLD"
+    gold_source = KIS.GOLD_CODES["KRX_GOLD"].source
+    assert len(gold_source) <= 20 and gold_source == "KIS_KRX_GOLD"
     sql = (ROOT / "db" / "migrations" / "009_index_daily_kis_krx_gold.sql").read_text(encoding="utf-8")
     allowed = set(re.findall(r"'(\w+)'", re.search(r"CHECK \(source IN \((.*?)\)\)", sql).group(1)))
-    assert allowed == {*KIS.INDEX_SOURCES.values(), "FSC_KRX_GOLD", KIS.GOLD_SOURCE}          # FSC = 옛 공공데이터포털 행
+    index_sources = {t.source for t in KIS.MARKET_INDEXES.values()}
+    assert allowed == {*index_sources, "FSC_KRX_GOLD", gold_source}                    # FSC = 옛 공공데이터포털 행
 
 
 def test_gold_config(app):
-    g = app.krx_gold_ingest
+    g = app.reference_ingest.gold_price
     assert g.from_date == date(2025, 10, 1) and g.from_date < date(2025, 10, 13)   # 대시보드 데이터 시작 이전
     assert g.refetch_trading_days == 5 and g.refresh_dashboard_views is False
+
+
+def test_old_gold_config_key_rejected(write_yaml):
+    # 옛 최상위 krx_gold_ingest 는 거부 (yaml·모델은 같은 커밋으로 배포)
+    from asset_flow.app_config import load_app_config
+    from conftest import APP_CONFIG
+
+    old = APP_CONFIG.read_text(encoding="utf-8") + (
+        "\nkrx_gold_ingest: {from_date: 2025-10-01, refetch_trading_days: 5, refresh_dashboard_views: false}\n")
+    with pytest.raises(ValueError, match="krx_gold_ingest"):
+        load_app_config(write_yaml(old))
 
 
 def test_upsert_updates_source(monkeypatch):

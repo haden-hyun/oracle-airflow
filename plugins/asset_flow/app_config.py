@@ -4,8 +4,8 @@
 - 진입점: load_app_config() → AppConfig (pydantic strict, frozen)
 - 경로: env ASSET_FLOW_CONFIG (기본 /opt/airflow/dags/config/asset_flow.yaml)
 - 내용: 적재 테이블, 펀드코드, 수기 계좌 유형별 product_code·multiplier, 만료 알림 규칙, 대시보드 갱신 프로시저,
-        시세 수집(price_ingest), 배당 수집(dividend), 기준 데이터 수집(reference_ingest),
-        물가 수집(cpi_ingest), KRX 금시세 수집(krx_gold_ingest), 수기 원장 입력 검증(manual_ledger)
+        시세 수집(price_ingest), 배당 수집(dividend), 기준 데이터 수집(reference_ingest: 지수·KRX 금),
+        물가 수집(cpi_ingest), 수기 원장 입력 검증(manual_ledger)
 - yaml 과 이 모델은 같은 커밋으로 배포 (extra=forbid — 한쪽만 바뀌면 모든 DAG 의 설정 로드 실패)
 """
 
@@ -89,14 +89,16 @@ class Dividend(_Strict):
     refresh_dashboard_views: bool = False       # true 면 마지막에 대시보드 MV 갱신
 
 
-class MarketIndexIngest(_Strict):
-    from_date: date                                     # 신규 지수 첫 적재일 (백필 시작)
-    refetch_trading_days: int = Field(ge=1, le=30)      # 매일 재수집 거래일 수
-    refresh_dashboard_views: bool = False               # true 면 그룹 끝에 대시보드 MV 갱신 (MV 가 지수를 쓰게 되면)
+class IndexDailyIngest(_Strict):
+    # market.index_daily 를 적재하는 그룹 (지수·KRX 금)
+    from_date: date                                     # 첫 적재일 (백필 시작)
+    refetch_trading_days: int = Field(ge=1, le=30)      # 매일 재수집 거래일 수 (정정·늦은 공표 흡수)
+    refresh_dashboard_views: bool = False               # true 면 그룹 끝에 대시보드 MV 갱신 (MV 가 index_daily 를 쓰게 되면)
 
 
 class ReferenceIngest(_Strict):
-    market_index: MarketIndexIngest
+    market_index: IndexDailyIngest
+    gold_price: IndexDailyIngest
 
 
 class CpiIngest(_Strict):
@@ -119,13 +121,6 @@ class CpiIngest(_Strict):
         return v
 
 
-class KrxGoldIngest(_Strict):
-    # market_ingest_reference_daily gold_price 그룹 (KIS)
-    from_date: date                                     # 첫 적재일 (백필 시작 — 대시보드 데이터 시작 이전)
-    refetch_trading_days: int = Field(ge=1, le=30)      # 매일 재수집 거래일 수 (정정·늦은 공표 흡수)
-    refresh_dashboard_views: bool = False               # true 면 바뀐 행이 있을 때 대시보드 MV 갱신 (MV 가 금 시세를 쓰게 되면)
-
-
 class ManualLedger(_Strict):
     change_warn_ratio: float = Field(gt=0)      # 예적금 누계 직접 입력이 직전 대비 ±이 비율 넘게 변하면 경고
 
@@ -140,7 +135,6 @@ class AppConfig(_Strict):
     dividend: Dividend
     reference_ingest: ReferenceIngest
     cpi_ingest: CpiIngest
-    krx_gold_ingest: KrxGoldIngest
     manual_ledger: ManualLedger
 
 

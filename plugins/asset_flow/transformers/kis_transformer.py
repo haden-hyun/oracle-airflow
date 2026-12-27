@@ -241,17 +241,15 @@ def transform_exchange_rate_history(raw: dict[str, list[dict]], start: str, end:
     return pd.concat(out, ignore_index=True)[EXCHANGE_RATE_COLUMNS]
 
 
-def to_index_frame(name: str, rows: list[dict], index_code: str, market: str, end: str,
-                   source: str | None = None) -> pd.DataFrame:
+def to_index_frame(name: str, rows: list[dict], index_code: str, market: str, end: str) -> pd.DataFrame:
     """
     Purpose: 지수 이력 원시 행 → index_daily 레코드
     Parameter:
         - name: CHART_RENAME 키 (domestic_index_daily | overseas_index_daily | domestic_daily_price)
         - rows: get_chart_history 결과 (금은 get_domestic_daily_price)
-        - index_code: 적재 키 (KOSPI 등)
+        - index_code: 적재 키 (KIS.MARKET_INDEXES·GOLD_CODES 의 키) — source 값도 그 대상 정의에서
         - market: KR | US
         - end: 적재 상한일 YYYY-MM-DD (이후 = 장중 행 제거)
-        - source: 출처 값 (기본 = 시장별 지수 출처 KIS.INDEX_SOURCES)
     Input: 없음
     Output: INDEX_COLUMNS DataFrame (standard_date 오름차순, 종가 0 이하 제거). 행 없으면 빈 DataFrame.
             시·고·저가 0·없음 = None (NaN 은 XCom JSON 직렬화가 거부 → 전체 적재 실패)
@@ -265,7 +263,8 @@ def to_index_frame(name: str, rows: list[dict], index_code: str, market: str, en
         df[col] = pd.to_numeric(df[col], errors="coerce") if col in df else float("nan")
     ohl = df[_INDEX_NUM[:3]]
     df[_INDEX_NUM[:3]] = ohl.astype(object).where(ohl > 0, None)               # 시가 등 0 = 값 없음 (object 라야 None 유지)
-    df = df.assign(index_code=index_code, market=market, source=source or KIS.INDEX_SOURCES[market])
+    df = df.assign(index_code=index_code, market=market,
+                   source=(KIS.MARKET_INDEXES | KIS.GOLD_CODES)[index_code].source)
     df = df[(df["standard_date"] <= end) & (df["closing_price"] > 0)]
     return df.drop_duplicates("standard_date").sort_values("standard_date")[INDEX_COLUMNS].reset_index(drop=True)
 

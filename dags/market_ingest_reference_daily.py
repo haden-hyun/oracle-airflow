@@ -16,6 +16,7 @@ from airflow.sdk import Param, dag, get_current_context, task, task_group
 from alerts import discord_failure_callback, discord_recovery_callback
 from asset_flow.assets import (EXCHANGE_RATE, FUND_PRICE, MARKET_INDEX, MV_COST_BASIS_KRW, MV_POSITION_DAILY,
                                SOURCE_FNGUIDE, SOURCE_KIS, TRADING_HOLIDAY, mark)
+from asset_flow.config.kis import KIS
 from asset_flow.runtime import KST, kst_run_end, standard_dates
 
 GROUPS = ["exchange_rate", "fund_price", "market_index", "gold_price"]
@@ -44,10 +45,10 @@ DAG_DOC = """
 | `market_index.collect_index_prices` | KIS 이력 조회 → 창 끝 거래일 행 검증 (없으면 실패·재시도) |
 | `market_index.upload_index_prices` | PK upsert (값이 바뀐 행만 update_datetime 갱신) |
 | `market_index.refresh_dashboard_views` | config `reference_ingest.market_index.refresh_dashboard_views=true` 일 때만 |
-| `gold_price.plan_gold_window` | 금 창 (상한 T-1, 신규면 config `krx_gold_ingest.from_date`) |
+| `gold_price.plan_gold_window` | 금 창 (상한 T-1, 신규면 config `reference_ingest.gold_price.from_date`) |
 | `gold_price.collect_gold_prices` | KIS 국내 종목 일봉 `M04020000` → 창 끝 거래일 행 검증 (0행·누락 = 실패·재시도 → 알림) |
 | `gold_price.upload_gold_prices` | PK upsert (가격·출처가 바뀐 행만) |
-| `gold_price.refresh_dashboard_views` | config `krx_gold_ingest.refresh_dashboard_views=true` 일 때만 |
+| `gold_price.refresh_dashboard_views` | config `reference_ingest.gold_price.refresh_dashboard_views=true` 일 때만 |
 
 금만 계속 실패하면 코드가 막힌 것 — 예비 출처는 없음 (옛 공공데이터포털 DAG 를 git 에서 되살리는 법 = docs/history.md 2026-12-26).
 
@@ -72,21 +73,22 @@ def skip_unless_selected(group: str) -> None:
         raise ValueError("start_date 는 그룹 하나만 골라 실행 (환율 백필과 지수·금 재수집이 같은 날짜를 쓰지 않게)")
 
 
-def plan_windows(group: str, cfg, indexes: dict) -> dict:
+def plan_windows(group: str, targets: dict) -> dict:
     """
     Purpose: index_daily 그룹(지수·금) 공통 수집 창 (늦은 run 도 skip 안 함 — 이력 API)
     Parameter:
-        - group: 그룹 id (미선택이면 skip)
-        - cfg: from_date · refetch_trading_days 를 가진 config
-        - indexes: {index_code: (시장, KIS 코드)}
-    Input: market.index_daily, market.trading_holiday, 태스크 컨텍스트 params
+        - group: 그룹 id = config reference_ingest 키 (미선택이면 skip)
+        - targets: {index_code: IndexTarget}
+    Input: config reference_ingest.<group>, market.index_daily, market.trading_holiday, 태스크 컨텍스트 params
     Output: {"windows": [{"index_code","market","start","end"}], "holiday_from": YYYY-MM-DD}
     """
     from datetime import date
 
     from asset_flow import db_manager as db
+    from asset_flow.app_config import load_app_config
     from asset_flow.pipeline import reference_data as rd
 
+    cfg = getattr(load_app_config().reference_ingest, group)
     skip_unless_selected(group)
     ctx = get_current_context()
     base, p_start = kst_run_end(ctx).date(), ctx["params"]["start_date"]
@@ -95,9 +97,102 @@ def plan_windows(group: str, cfg, indexes: dict) -> dict:
     engine = db.asset_engine()
     holidays = db.get_holiday_sets(engine, hol_from, base.isoformat())
     windows = rd.plan_index_windows(db.get_index_last_dates(engine), base, holidays, cfg.from_date,
-                                    cfg.refetch_trading_days, ctx["params"], indexes=indexes)
+                                    cfg.refetch_trading_days, ctx["params"], indexes=targets)
     print(f"T={base} 창: {windows}")
     return {"windows": windows, "holiday_from": hol_from}
+
+
+def upsert_index_daily(plan: dict, records: list, label: str) -> tuple[int, str, dict]:
+    """
+    Purpose: index_daily 일봉 upsert + Asset 이벤트에 넣을 기준일·구간 (지수·금 적재 태스크 공통)
+    Parameter:
+        - plan: plan_windows 결과
+        - records: 수집 태스크 결과
+        - label: 로그용 이름
+    Input: 태스크 컨텍스트
+    Output: (넘긴 행 수, data_date, {"data_from","data_to"} — 창이 없으면 {}) (+ market.index_daily 쓰기, 쓰기 가드 적용)
+    """
+    from asset_flow import db_manager as db
+
+    n = db.upsert_index_prices(db.asset_engine(), records)
+    if ws := plan["windows"]:
+        start, end = min(w["start"] for w in ws), max(w["end"] for w in ws)
+        data_date, span = end, {"data_from": start, "data_to": end}
+    else:                                            # 창 없음 = 이미 최신 → T-1 기준 변경 없음
+        data_date, span = kst_run_end(get_current_context()).subtract(days=1).to_date_string(), {}
+    print(f"{label} {n}행 upsert: {[(w['index_code'], w['start'], w['end']) for w in ws]}")
+    return n, data_date, span
+
+
+def index_daily_group(token, kis_client, upload, *, group: str, plan_id: str, collect_id: str, targets: dict,
+                      collector: str, label: str) -> None:
+    """
+    Purpose: index_daily TaskGroup 구성 (창 → 수집 → 적재 → MV 갱신) — 지수·금 그룹 공통, TaskGroup 안에서 호출
+    Parameter:
+        - token: wait_for_token 태스크
+        - kis_client: KISApiClient 팩토리
+        - upload: 그룹의 적재 태스크 (plan, records) — Asset 이벤트 extra 가 달라 그룹마다 선언
+        - group: 그룹 id = config reference_ingest 키
+        - plan_id: 창 태스크 id
+        - collect_id: 수집 태스크 id
+        - targets: {index_code: IndexTarget}
+        - collector: pipeline.reference_data 의 수집 함수 이름
+        - label: skip 사유용 이름
+    Input: 없음
+    Output: 없음
+    """
+    @task(task_id=plan_id, inlets=[TRADING_HOLIDAY])
+    def plan_window() -> dict:
+        """
+        Purpose: 수집 창 (상한 T-1 — 장중 행 차단, 늦은 run 도 skip 안 함)
+        Parameter: 없음
+        Input: market.index_daily, market.trading_holiday, config reference_ingest.<그룹>, params
+        Output: plan_windows 결과. 미선택이면 skip
+        """
+        return plan_windows(group, targets)
+
+    @task(task_id=collect_id, inlets=[SOURCE_KIS, TRADING_HOLIDAY], retries=3,
+          retry_delay=timedelta(seconds=30), retry_exponential_backoff=2.0)
+    def collect(plan: dict) -> list:
+        """
+        Purpose: KIS 일봉 조회 → index_daily 레코드 (창 끝 거래일 행 검증)
+        Parameter:
+            - plan: 창 태스크 결과
+        Input: KIS API, market.trading_holiday
+        Output: INDEX_COLUMNS 레코드 리스트. 창 끝 거래일 행이 없으면(금은 0행 포함) RuntimeError (재시도 → 알림)
+        """
+        from asset_flow import db_manager as db
+        from asset_flow.pipeline import reference_data as rd
+
+        if not plan["windows"]:
+            return []
+        last_end = max(w["end"] for w in plan["windows"])
+        holidays = db.get_holiday_sets(db.asset_engine(), plan["holiday_from"], last_end)
+        return getattr(rd, collector)(kis_client(), plan["windows"], holidays)
+
+    @task(task_id="refresh_dashboard_views", retries=1, retry_delay=timedelta(seconds=30),
+          outlets=[MV_POSITION_DAILY, MV_COST_BASIS_KRW])
+    def refresh_dashboard_views() -> None:
+        """
+        Purpose: 대시보드 MV 갱신 (config reference_ingest.<그룹>.refresh_dashboard_views=true 일 때만)
+        Parameter: 없음
+        Input: config reference_ingest.<그룹>.refresh_dashboard_views, dashboard.refresh_procedure
+        Output: 없음 (+ 프로시저 CALL, MV Asset 이벤트). 스위치 off 면 skip
+        """
+        from airflow.sdk.exceptions import AirflowSkipException
+
+        from asset_flow import db_manager as db
+        from asset_flow.app_config import load_app_config
+
+        app = load_app_config()
+        if not getattr(app.reference_ingest, group).refresh_dashboard_views:
+            raise AirflowSkipException(f"refresh_dashboard_views=false — {label}는 아직 MV 입력 아님")
+        db.call_procedure(db.asset_engine(), app.dashboard.refresh_procedure)
+
+    plan = plan_window()
+    records = collect(plan)
+    token >> records
+    upload(plan, records) >> refresh_dashboard_views()
 
 
 @dag(
@@ -199,8 +294,6 @@ def market_ingest_reference_daily():
             Output: 통화별 원시 JSON 리스트. 오류 응답(rt_cd·output1 없음)이면 실패 → 재시도 = 재조회
                     (최소 30·60·120·120·120초, 지터 포함 최대 약 9분 → 07:00 wait_for_exchange_rate 600초 안)
             """
-            from asset_flow.config.kis import KIS
-
             return kis_client().get_exchange_rate(standard_date, KIS.EXCHANGE_RATE_PRODUCT_CODES)
 
         @task(task_id="transform_exchange_rates", retries=0)      # 입력이 XCom 고정 → 재시도 무의미
@@ -437,38 +530,6 @@ def market_ingest_reference_daily():
         Output: 없음
         """
 
-        @task(task_id="plan_index_windows", inlets=[TRADING_HOLIDAY])
-        def plan_index_windows() -> dict:
-            """
-            Purpose: 지수별 수집 창 (늦은 run 도 skip 안 함 — 이력 API)
-            Parameter: 없음
-            Input: market.index_daily, market.trading_holiday, config reference_ingest.market_index, params
-            Output: {"windows": [{"index_code","market","start","end"}], "holiday_from": YYYY-MM-DD}. 미선택이면 skip
-            """
-            from asset_flow.app_config import load_app_config
-            from asset_flow.config.kis import KIS
-
-            return plan_windows("market_index", load_app_config().reference_ingest.market_index, KIS.MARKET_INDEXES)
-
-        @task(task_id="collect_index_prices", inlets=[SOURCE_KIS, TRADING_HOLIDAY], retries=3,
-              retry_delay=timedelta(seconds=30), retry_exponential_backoff=2.0)
-        def collect_index_prices(plan: dict) -> list:
-            """
-            Purpose: 지수 이력 조회 → index_daily 레코드 (창 끝 거래일 행 검증)
-            Parameter:
-                - plan: plan_index_windows 결과
-            Input: KIS API, market.trading_holiday
-            Output: INDEX_COLUMNS 레코드 리스트 (지수 4개 × 최대 1년 ≈ 1천 행). 창 끝 거래일 행이 없으면 RuntimeError
-            """
-            from asset_flow import db_manager as db
-            from asset_flow.pipeline import reference_data as rd
-
-            if not plan["windows"]:
-                return []
-            last_end = max(w["end"] for w in plan["windows"])
-            holidays = db.get_holiday_sets(db.asset_engine(), plan["holiday_from"], last_end)
-            return rd.collect_index_prices(kis_client(), plan["windows"], holidays)
-
         @task(task_id="upload_index_prices", outlets=[MARKET_INDEX])
         def upload_index_prices(plan: dict, records: list) -> int:
             """
@@ -479,41 +540,13 @@ def market_ingest_reference_daily():
             Input: 없음
             Output: 넘긴 행 수 (+ market.index_daily 쓰기, 쓰기 가드 적용)
             """
-            from asset_flow import db_manager as db
-
-            n = db.upsert_index_prices(db.asset_engine(), records)
-            if ws := plan["windows"]:
-                start, end = min(w["start"] for w in ws), max(w["end"] for w in ws)
-                mark(MARKET_INDEX, data_date=end, rows=n, data_from=start, data_to=end, end=end)
-            else:                                            # 창 없음 = 이미 최신 → T-1 기준 변경 없음
-                t_1 = kst_run_end(get_current_context()).subtract(days=1).to_date_string()
-                mark(MARKET_INDEX, data_date=t_1, rows=n)
-            print(f"지수 {n}행 upsert: {[(w['index_code'], w['start'], w['end']) for w in plan['windows']]}")
+            n, data_date, span = upsert_index_daily(plan, records, "지수")
+            mark(MARKET_INDEX, data_date=data_date, rows=n, **span, **({"end": data_date} if span else {}))
             return n
 
-        @task(task_id="refresh_dashboard_views", retries=1, retry_delay=timedelta(seconds=30),
-              outlets=[MV_POSITION_DAILY, MV_COST_BASIS_KRW])
-        def refresh_dashboard_views() -> None:
-            """
-            Purpose: 대시보드 MV 갱신 (config reference_ingest.market_index.refresh_dashboard_views=true 일 때만)
-            Parameter: 없음
-            Input: config reference_ingest.market_index.refresh_dashboard_views, dashboard.refresh_procedure
-            Output: 없음 (+ 프로시저 CALL, MV Asset 이벤트). 스위치 off 면 skip
-            """
-            from airflow.sdk.exceptions import AirflowSkipException
-
-            from asset_flow import db_manager as db
-            from asset_flow.app_config import load_app_config
-
-            app = load_app_config()
-            if not app.reference_ingest.market_index.refresh_dashboard_views:
-                raise AirflowSkipException("refresh_dashboard_views=false — 지수는 아직 MV 입력 아님")
-            db.call_procedure(db.asset_engine(), app.dashboard.refresh_procedure)
-
-        plan = plan_index_windows()
-        records = collect_index_prices(plan)
-        token >> records
-        upload_index_prices(plan, records) >> refresh_dashboard_views()
+        index_daily_group(token, kis_client, upload_index_prices, group="market_index",
+                          plan_id="plan_index_windows", collect_id="collect_index_prices",
+                          targets=KIS.MARKET_INDEXES, collector="collect_index_prices", label="지수")
 
     @task_group(group_id="gold_price")
     def gold_price(token) -> None:
@@ -525,38 +558,6 @@ def market_ingest_reference_daily():
         Output: 없음
         """
 
-        @task(task_id="plan_gold_window", inlets=[TRADING_HOLIDAY])
-        def plan_gold_window() -> dict:
-            """
-            Purpose: 금 수집 창 (상한 T-1 — 장중 행 차단)
-            Parameter: 없음
-            Input: market.index_daily, market.trading_holiday, config krx_gold_ingest, params
-            Output: plan_windows 결과 (KRX_GOLD 한 개). 미선택이면 skip
-            """
-            from asset_flow.app_config import load_app_config
-            from asset_flow.config.kis import KIS
-
-            return plan_windows("gold_price", load_app_config().krx_gold_ingest, KIS.GOLD_CODES)
-
-        @task(task_id="collect_gold_prices", inlets=[SOURCE_KIS, TRADING_HOLIDAY], retries=3,
-              retry_delay=timedelta(seconds=30), retry_exponential_backoff=2.0)
-        def collect_gold_prices(plan: dict) -> list:
-            """
-            Purpose: KIS 금 일봉 조회 → index_daily 레코드 (창 끝 거래일 행 검증)
-            Parameter:
-                - plan: plan_gold_window 결과
-            Input: KIS API, market.trading_holiday
-            Output: INDEX_COLUMNS 레코드 리스트. 0행·창 끝 거래일 행 없음이면 RuntimeError (재시도 → 알림)
-            """
-            from asset_flow import db_manager as db
-            from asset_flow.pipeline import reference_data as rd
-
-            if not plan["windows"]:
-                return []
-            last_end = max(w["end"] for w in plan["windows"])
-            holidays = db.get_holiday_sets(db.asset_engine(), plan["holiday_from"], last_end)
-            return rd.collect_gold_prices(kis_client(), plan["windows"], holidays)
-
         @task(task_id="upload_gold_prices", outlets=[MARKET_INDEX])
         def upload_gold_prices(plan: dict, records: list) -> int:
             """
@@ -567,41 +568,13 @@ def market_ingest_reference_daily():
             Input: 없음
             Output: 넘긴 행 수 (+ market.index_daily 쓰기, 쓰기 가드 적용)
             """
-            from asset_flow import db_manager as db
-
-            n = db.upsert_index_prices(db.asset_engine(), records)
-            if ws := plan["windows"]:
-                start, end = ws[0]["start"], ws[0]["end"]
-                mark(MARKET_INDEX, data_date=end, rows=n, data_from=start, data_to=end, index_code="KRX_GOLD")
-            else:                                            # 창 없음 = 이미 최신 → T-1 기준 변경 없음
-                t_1 = kst_run_end(get_current_context()).subtract(days=1).to_date_string()
-                mark(MARKET_INDEX, data_date=t_1, rows=n, index_code="KRX_GOLD")
-            print(f"KRX_GOLD {n}행 upsert: {plan['windows']}")
+            n, data_date, span = upsert_index_daily(plan, records, "KRX_GOLD")
+            mark(MARKET_INDEX, data_date=data_date, rows=n, **span, index_code="KRX_GOLD")
             return n
 
-        @task(task_id="refresh_dashboard_views", retries=1, retry_delay=timedelta(seconds=30),
-              outlets=[MV_POSITION_DAILY, MV_COST_BASIS_KRW])
-        def refresh_dashboard_views() -> None:
-            """
-            Purpose: 대시보드 MV 갱신 (config krx_gold_ingest.refresh_dashboard_views=true 일 때만)
-            Parameter: 없음
-            Input: config krx_gold_ingest.refresh_dashboard_views, dashboard.refresh_procedure
-            Output: 없음 (+ 프로시저 CALL, MV Asset 이벤트). 스위치 off 면 skip
-            """
-            from airflow.sdk.exceptions import AirflowSkipException
-
-            from asset_flow import db_manager as db
-            from asset_flow.app_config import load_app_config
-
-            app = load_app_config()
-            if not app.krx_gold_ingest.refresh_dashboard_views:
-                raise AirflowSkipException("refresh_dashboard_views=false — 금 시세는 아직 MV 입력 아님")
-            db.call_procedure(db.asset_engine(), app.dashboard.refresh_procedure)
-
-        plan = plan_gold_window()
-        records = collect_gold_prices(plan)
-        token >> records
-        upload_gold_prices(plan, records) >> refresh_dashboard_views()
+        index_daily_group(token, kis_client, upload_gold_prices, group="gold_price",
+                          plan_id="plan_gold_window", collect_id="collect_gold_prices",
+                          targets=KIS.GOLD_CODES, collector="collect_gold_prices", label="금 시세")
 
     token = wait_for_token()
     exchange_rate(token)

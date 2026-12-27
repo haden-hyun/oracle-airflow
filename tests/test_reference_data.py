@@ -167,7 +167,7 @@ def test_collect_requires_last_trading_day_row():
             return [{"stck_bsop_date": last, "bstp_nmix_prpr": "10", "ovrs_nmix_prpr": "10"}]
 
     ws = [{"index_code": c, "market": m, "start": "2026-10-12", "end": "2026-10-16"}
-          for c, (m, _) in KIS.MARKET_INDEXES.items()]
+          for c, (m, *_) in KIS.MARKET_INDEXES.items()]
     with pytest.raises(RuntimeError, match=r"SPX 2026-10-16"):
         rd.collect_index_prices(Kis(), ws, HOL)
     # 창 안에 거래일이 없으면(주말만) 검증하지 않음

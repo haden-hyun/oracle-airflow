@@ -17,7 +17,7 @@ from decimal import Decimal, InvalidOperation
 
 from asset_flow.config.ecos import ECOS, EcosSeries
 
-INDEX_COLUMNS = ("standard_date", "index_code", "index_value", "unit_name", "announce_date", "source")
+INDEX_MONTHLY_COLUMNS = ("standard_date", "index_code", "index_value", "unit_name", "announce_date", "source")
 
 
 class EcosFatalError(RuntimeError):
@@ -138,7 +138,7 @@ def index_records(rows: list[dict], index_code: str, known_months: set[date], ba
         - known_months: 그 지수의 이미 적재된 달
         - base: run 의 KST 날짜
     Input: config ECOS.SOURCE
-    Output: INDEX_COLUMNS 레코드. announce_date = base 는 '처음 보인 달 · 그 지수가 이미 적재돼 있음 · 전월 이후 달'일
+    Output: INDEX_MONTHLY_COLUMNS 레코드. announce_date = base 는 '처음 보인 달 · 그 지수가 이미 적재돼 있음 · 전월 이후 달'일
             때만 (매일 확인하므로 공표일 당일~다음 날), 나머지(최초 적재·백필·옛 달)는 None. 기존 행의 값은 upsert 가 보존
     """
     recent = add_months(month_start(base), -1)

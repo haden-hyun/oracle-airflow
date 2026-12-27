@@ -150,3 +150,11 @@
 - ⚠ 배포 순서: 운영 secrets 에서 `services.krx_gold_credential` 줄을 **먼저** 지운 뒤 코드 배포 — 새 코드는 모르는 키를 거부(extra=forbid)해 secrets 를 읽는 모든 태스크가 실패
 - 되살리는 법: 커밋 `1e5475b` 의 위 파일을 `git checkout 1e5475b -- <파일>` 로 꺼내고, `app_config`·`secrets_config`·`assets`·config yaml·테스트의 해당 줄도 `git diff 1e5475b` 를 보고 되돌림 → 운영 secrets 에 `krx_gold_credential` 다시 입력
 - 결함 수정: 시가·고가·저가가 0 이면 NaN 이 되고 XCom JSON 직렬화가 거부해 금(지수도 같은 구조) 전체 적재가 실패 → `to_index_frame` 이 None(DB NULL)으로 넘김. 테스트가 NaN 을 정상으로 단언하던 것도 직렬화 검사로 바꿈
+
+## 2026-12-27 — 금·CPI 추가 뒤 설정·코드 정리
+
+- 동작 보존 리팩토링: dag_id·task_id·의존·재시도·Asset 이벤트·적재 레코드 그대로
+- config: 최상위 `krx_gold_ingest` → `reference_ingest.gold_price` (값 그대로). 옛 키는 extra=forbid 로 거부 — yaml 과 모델을 함께 배포하고 재시작
+- `config/kis.py`: 지수·금 대상을 `IndexTarget`(시장·KIS 코드·조회 방식·source) 한 구조로 — `INDEX_SOURCES`·`GOLD_SOURCE` 제거
+- 지수·금 중복 제거: `reference_data.fetch_index_windows`(조회·검증), DAG `index_daily_group`(창·수집·MV 갱신)·`upsert_index_daily`(적재) — 적재 태스크와 Asset 이벤트는 그룹별 선언. 실패 규칙·문구는 그룹별 그대로
+- `pipeline/cpi.py` `INDEX_COLUMNS` → `INDEX_MONTHLY_COLUMNS` (`schemas.INDEX_COLUMNS` 와 이름 겹침)

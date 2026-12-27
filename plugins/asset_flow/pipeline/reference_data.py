@@ -3,8 +3,9 @@
 
 - us_closed_date: 정규장이 끝난 마지막 미국 날짜 (장중 행 차단)
 - plan_index_windows: 지수별 [start, end] (순수 함수 — 신규 = from_date, 이후 = 마지막+1 과 최근 n 거래일 중 이른 날)
-- collect_index_prices: 창별 KIS 조회 → 변환 → '창 끝 거래일 행' 검증 (하나라도 없으면 전체 실패 → 태스크 재시도)
-- collect_gold_prices: KRX 금(국내 종목 일봉 API) — 창·검증 규칙은 지수(KR)와 같고 태스크만 따로 (금 코드가 막혀도 지수는 적재)
+- fetch_index_windows: 창별 KIS 조회 → 변환 → '창 끝 거래일 행' 검증 (지수·금 공통)
+- collect_index_prices: 지수 — 하나라도 창 끝 행이 없으면 전체 실패 → 태스크 재시도
+- collect_gold_prices: KRX 금 — 창·검증 규칙은 지수(KR)와 같고 태스크만 따로 (금 코드가 막혀도 지수는 적재)
 - collect_exchange_rate_history: 환율 이력 → 달력일 이월 레코드 + 날짜×통화 빠짐 검증
 - KIS 토큰은 발급하지 않음 (호출부가 기존 토큰 주입)
 """
@@ -17,14 +18,13 @@ from datetime import date, timedelta
 
 import pendulum
 
-from asset_flow.config.kis import KIS
+from asset_flow.config.kis import KIS, IndexTarget
 from asset_flow.pipeline.price_plan import recent_start
 
 log = logging.getLogger(__name__)
 
 NEW_YORK = pendulum.timezone("America/New_York")
 US_CLOSE_SETTLED = dt.time(16, 30)            # 16:00 정규장 마감 + 종가 확정 여유
-CHART_NAMES = {"KR": "domestic_index_daily", "US": "overseas_index_daily"}
 
 
 def us_closed_date(now: dt.datetime | None = None) -> date:
@@ -41,7 +41,7 @@ def us_closed_date(now: dt.datetime | None = None) -> date:
 
 def plan_index_windows(last_loaded: dict[str, date], base: date, holidays: dict[str, set[date]], from_date: date,
                        refetch_n: int, params: dict, now: dt.datetime | None = None,
-                       indexes: dict[str, tuple[str, str]] | None = None) -> list[dict]:
+                       indexes: dict[str, IndexTarget] | None = None) -> list[dict]:
     """
     Purpose: 지수별 수집 창 계산
     Parameter:
@@ -52,14 +52,15 @@ def plan_index_windows(last_loaded: dict[str, date], base: date, holidays: dict[
         - refetch_n: 매일 재수집 거래일 수 (정정 흡수)
         - params: DAG Param {start_date, end_date} (있으면 자동 규칙 대신 사용, end 는 상한과 비교해 작은 값)
         - now: 기준 시각 (테스트용)
-        - indexes: 대상 {index_code: (시장, KIS 코드)} (기본 KIS.MARKET_INDEXES, 금은 KIS.GOLD_CODES)
+        - indexes: 대상 {index_code: IndexTarget} (기본 KIS.MARKET_INDEXES, 금은 KIS.GOLD_CODES)
     Input: 없음
     Output: [{"index_code", "market", "start", "end"}] (YYYY-MM-DD, start > end 인 지수 제외)
     """
     caps = {"KR": base - timedelta(days=1), "US": min(base - timedelta(days=1), us_closed_date(now))}
     p_start, p_end = params.get("start_date") or None, params.get("end_date") or None
     out = []
-    for code, (market, _) in (indexes or KIS.MARKET_INDEXES).items():
+    for code, target in (indexes or KIS.MARKET_INDEXES).items():
+        market = target.market
         end = min(caps[market], date.fromisoformat(p_end)) if p_end else caps[market]
         last = last_loaded.get(code)
         if p_start:
@@ -102,6 +103,36 @@ def missing_last_day(window: dict, df, holidays: dict[str, set[date]]) -> str | 
     return None
 
 
+def fetch_index_windows(kis, windows: list[dict], holidays: dict[str, set[date]],
+                        targets: dict[str, IndexTarget]) -> tuple[list[dict], list[tuple[str, int, str]]]:
+    """
+    Purpose: 창별 KIS 조회 → index_daily 레코드 + 창 끝 거래일 행 누락 목록 (지수·금 공통, 실패 판단은 호출부)
+    Parameter:
+        - kis: KISApiClient (get_chart_history, 금은 get_domestic_daily_price)
+        - windows: plan_index_windows 결과
+        - holidays: 평일 휴장일
+        - targets: {index_code: IndexTarget}
+    Input: KIS API
+    Output: (INDEX_COLUMNS 레코드, [("코드 날짜", 받은 행 수, KIS 코드)])
+    """
+    from asset_flow.transformers.kis_transformer import to_index_frame
+
+    records, missing = [], []
+    for w in windows:
+        code, target = w["index_code"], targets[w["index_code"]]
+        start, end = w["start"].replace("-", ""), w["end"].replace("-", "")
+        if target.api == "domestic_daily_price":
+            rows = kis.get_domestic_daily_price(target.kis_code, start, end)
+        else:
+            rows = kis.get_chart_history(target.api, target.kis_code, start, end)
+        df = to_index_frame(target.api, rows, code, w["market"], w["end"])
+        if gap := missing_last_day(w, df, holidays):
+            missing.append((gap, len(df), target.kis_code))
+        log.info("[%s] %s~%s → %s행", code, w["start"], w["end"], len(df))
+        records += df.to_dict("records")
+    return records, missing
+
+
 def collect_index_prices(kis, windows: list[dict], holidays: dict[str, set[date]]) -> list[dict]:
     """
     Purpose: 창별 지수 이력 조회 → index_daily 레코드 (모든 창 끝 거래일 행 검증)
@@ -113,19 +144,10 @@ def collect_index_prices(kis, windows: list[dict], holidays: dict[str, set[date]
     Output: INDEX_COLUMNS 레코드 리스트. 창 끝 거래일 행이 없는 지수가 있으면 RuntimeError (부분 적재 안 함 —
             재시도·다음 날 재수집으로 채움)
     """
-    from asset_flow.transformers.kis_transformer import to_index_frame
-
-    records, missing = [], []
-    for w in windows:
-        name, (_, kis_code) = CHART_NAMES[w["market"]], KIS.MARKET_INDEXES[w["index_code"]]
-        rows = kis.get_chart_history(name, kis_code, w["start"].replace("-", ""), w["end"].replace("-", ""))
-        df = to_index_frame(name, rows, w["index_code"], w["market"], w["end"])
-        if gap := missing_last_day(w, df, holidays):
-            missing.append(gap)
-        log.info("[%s] %s~%s → %s행", w["index_code"], w["start"], w["end"], len(df))
-        records += df.to_dict("records")
+    records, missing = fetch_index_windows(kis, windows, holidays, KIS.MARKET_INDEXES)
     if missing:
-        raise RuntimeError(f"지수 창 끝 거래일 행 없음: {missing} — KIS 미공시 또는 코드 오류 (재시도·수동 재실행)")
+        raise RuntimeError(f"지수 창 끝 거래일 행 없음: {[gap for gap, _, _ in missing]} — "
+                           f"KIS 미공시 또는 코드 오류 (재시도·수동 재실행)")
     return records
 
 
@@ -137,20 +159,13 @@ def collect_gold_prices(kis, windows: list[dict], holidays: dict[str, set[date]]
         - windows: plan_index_windows(indexes=KIS.GOLD_CODES) 결과
         - holidays: 평일 휴장일
     Input: KIS API
-    Output: INDEX_COLUMNS 레코드 리스트 (source = KIS.GOLD_SOURCE). 창 끝 거래일 행이 없으면(0행 포함) RuntimeError
+    Output: INDEX_COLUMNS 레코드 리스트. 창 끝 거래일 행이 없으면(0행 포함) RuntimeError
     """
-    from asset_flow.transformers.kis_transformer import to_index_frame
-
-    records = []
-    for w in windows:
-        _, kis_code = KIS.GOLD_CODES[w["index_code"]]
-        rows = kis.get_domestic_daily_price(kis_code, w["start"].replace("-", ""), w["end"].replace("-", ""))
-        df = to_index_frame("domestic_daily_price", rows, w["index_code"], w["market"], w["end"], KIS.GOLD_SOURCE)
-        if gap := missing_last_day(w, df, holidays):
-            raise RuntimeError(f"금 창 끝 거래일 행 없음: {gap} (받은 행 {len(df)}) — KIS 코드 {kis_code} 미공시 또는 막힘. "
-                               f"계속 실패하면 코드 확인 (예비 출처 없음, docs/history.md 2026-12-26)")
-        log.info("[%s] %s~%s → %s행", w["index_code"], w["start"], w["end"], len(df))
-        records += df.to_dict("records")
+    records, missing = fetch_index_windows(kis, windows, holidays, KIS.GOLD_CODES)
+    if missing:
+        gap, rows, kis_code = missing[0]
+        raise RuntimeError(f"금 창 끝 거래일 행 없음: {gap} (받은 행 {rows}) — KIS 코드 {kis_code} 미공시 또는 막힘. "
+                           f"계속 실패하면 코드 확인 (예비 출처 없음, docs/history.md 2026-12-26)")
     return records
 
 

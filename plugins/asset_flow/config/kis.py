@@ -6,8 +6,20 @@
 - 공통 헤더·연속조회: CUSTTYPE, REQUEST_INTERVAL, CONTINUE_CODES, MAX_PAGES (_request 경로 전용)
 - 배당: DIVIDEND_RIGHT_TYPES, OVERSEAS_PRDT_TYPE, US_DIVIDEND_RIGHTS, ICE_DIVIDEND_TITLES
 - 시세: PRICE_PAGE_SIZE, OVERSEAS_PRICE_EXCD
-- 지수·환율 기간 조회: MARKET_INDEXES, INDEX_SOURCES, CHART_QUERY_PAD_DAYS
+- 지수·환율 기간 조회: IndexTarget(MARKET_INDEXES·GOLD_CODES), CHART_QUERY_PAD_DAYS
 """
+
+from typing import NamedTuple
+
+
+class IndexTarget(NamedTuple):
+    """market.index_daily 수집 대상 1개"""
+
+    market: str                                        # KR | US (휴장 판정 단위)
+    kis_code: str                                      # KIS FID_INPUT_ISCD
+    api: str                                           # PATHS 키 (조회 방식)
+    source: str                                        # market.index_daily.source
+
 
 class KIS:
     """한국투자증권 API 설정"""
@@ -171,15 +183,19 @@ class KIS:
     OVERSEAS_PRICE_EXCD: dict[str, str] = {"NASD": "NAS", "NYSE": "NYS", "AMEX": "AMS"}  # asset_daily.exchange_code → 시세 EXCD
 
     # ── 지수·환율 기간 조회 (FHKUP03500100 · FHKST03030100 output2) ──
-    # index_daily.index_code → (시장, KIS FID_INPUT_ISCD). 잘못된 코드도 rt_cd=0 + 0행 (2026-10-17 실조회 확인)
-    MARKET_INDEXES: dict[str, tuple[str, str]] = {"KOSPI": ("KR", "0001"), "KOSDAQ": ("KR", "1001"),
-                                                  "SPX": ("US", "SPX"), "COMP": ("US", "COMP")}
-    INDEX_SOURCES: dict[str, str] = {"KR": "KIS_KR_INDEX", "US": "KIS_US_INDEX"}
-    # KRX 금 99.99_1Kg (원/g) — 국내 종목 일봉 FHKST03010100(J) 의 FID_INPUT_ISCD. 공식 문서에 없는 코드라 예고 없이 막힐 수
+    # index_daily.index_code → 수집 대상. 지수는 잘못된 코드도 rt_cd=0 + 0행 (2026-10-17 실조회 확인)
+    MARKET_INDEXES: dict[str, IndexTarget] = {
+        "KOSPI": IndexTarget("KR", "0001", "domestic_index_daily", "KIS_KR_INDEX"),
+        "KOSDAQ": IndexTarget("KR", "1001", "domestic_index_daily", "KIS_KR_INDEX"),
+        "SPX": IndexTarget("US", "SPX", "overseas_index_daily", "KIS_US_INDEX"),
+        "COMP": IndexTarget("US", "COMP", "overseas_index_daily", "KIS_US_INDEX"),
+    }
+    # KRX 금 99.99_1Kg (원/g) — 국내 종목 일봉 FHKST03010100(J). 공식 문서에 없는 코드라 예고 없이 막힐 수
     # 있음(그땐 0행) → 지수와 다른 TaskGroup 으로 격리, 예비 출처 없음 (2026-12-26 실조회: 299거래일
-    # 시·고·저·종가가 공공데이터포털과 전부 일치, KRX 단축코드 04020000 은 0행)
-    GOLD_CODES: dict[str, tuple[str, str]] = {"KRX_GOLD": ("KR", "M04020000")}
-    GOLD_SOURCE: str = "KIS_KRX_GOLD"         # market.index_daily.source (migration 009)
+    # 시·고·저·종가가 공공데이터포털과 전부 일치, KRX 단축코드 04020000 은 0행). source 값은 migration 009
+    GOLD_CODES: dict[str, IndexTarget] = {
+        "KRX_GOLD": IndexTarget("KR", "M04020000", "domestic_daily_price", "KIS_KRX_GOLD"),
+    }
     # 1회 응답 상한: 국내 업종 50행, FHKST03030100 은 100행이면서 '요청 구간의 한국 영업일 수'만큼 (최근 쪽만 남김)
     # → 끝 날짜를 받은 최소일 −1 로 당겨 반복하고, 시작일 앞을 이만큼 더 요청해 구간 끝의 한국 연휴에도 행이 오게 함
     CHART_QUERY_PAD_DAYS: int = 14

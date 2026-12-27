@@ -127,7 +127,7 @@ def test_announce_date_only_for_newly_seen_recent_month():
     recs = cpi.index_records(_parsed("2026-09", "2026-10", "2026-11"), "KR_CPI", known, date(2026, 12, 2))
     assert [r["announce_date"] for r in recs] == [None, None, "2026-12-02"]
     assert {r["source"] for r in recs} == {ECOS.SOURCE} and {r["index_code"] for r in recs} == {"KR_CPI"}
-    assert set(recs[0]) == set(cpi.INDEX_COLUMNS)
+    assert set(recs[0]) == set(cpi.INDEX_MONTHLY_COLUMNS)
 
 
 def test_announce_date_none_on_first_load_and_backfill():
@@ -225,7 +225,7 @@ def test_upsert_counts_and_binds(monkeypatch):
                              {date(2026, 9, 1), date(2026, 10, 1)}, date(2026, 12, 2))
     engine, calls = _fake_engine([None, (False,), (True,)])
     assert db.upsert_index_monthly(engine, recs) == {"inserted": 1, "updated": 1, "unchanged": 1}
-    assert [p for _, p in calls] == [{k: r[k] for k in cpi.INDEX_COLUMNS} for r in recs]
+    assert [p for _, p in calls] == [{k: r[k] for k in cpi.INDEX_MONTHLY_COLUMNS} for r in recs]
 
 
 def test_upsert_sql_shape():
